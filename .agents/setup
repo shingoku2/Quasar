@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Prepares an Amp orb for Quasar: Linux Tauri deps, the pinned Node/npm and Rust
+# toolchains, npm packages, and a warm Cargo build cache for `cargo test`/clippy.
+# Idempotent: a warm run (stale snapshot) skips everything already in place.
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+step() {
+  local label="$1"; shift
+  local start=$SECONDS
+  echo "==> $label"
+  "$@"
+  echo "<== $label ($((SECONDS - start))s)"
+}
+
+# --- System packages (same list as CI; Debian 13 has ayatana instead of libappindicator3) ---
+apt_packages=(build-essential pkg-config curl libwebkit2gtk-4.1-dev libayatana-appindicator3-dev
+  librsvg2-dev patchelf libssl-dev)
+install_apt() {
+  local missing=()
+  for pkg in "${apt_packages[@]}"; do
+    dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q "install ok installed" || missing+=("$pkg")
+  done
+  if ((${#missing[@]} == 0)); then echo "all present"; return; fi
+  sudo apt-get update -qq
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing[@]}"
+}
+step "apt packages" install_apt
+
+# --- Node (.nvmrc) and npm (packageManager) ---
+node_version="$(tr -d '[:space:]v' < .nvmrc)"
+npm_version="$(node -p "require('./package.json').packageManager.split('@')[1]")"
+node_dir="$HOME/.local/node-v$node_version"
+install_node() {
+  if [[ ! -x "$node_dir/bin/node" ]]; then
+    local tmp
+    tmp="$(mktemp -d)"
+    curl -fsSL --compressed -o "$tmp/node.tar.xz" \
+      "https://nodejs.org/dist/v$node_version/node-v$node_version-linux-x64.tar.xz"
+    mkdir -p "$node_dir"
+    tar -xJf "$tmp/node.tar.xz" -C "$node_dir" --strip-components=1
+    rm -rf "$tmp"
+  fi
+  if [[ "$("$node_dir/bin/npm" -v)" != "$npm_version" ]]; then
+    PATH="$node_dir/bin:$PATH" "$node_dir/bin/npm" install -g --no-fund --no-audit "npm@$npm_version"
+  fi
+}
+step "node $node_version / npm $npm_version" install_node
+export PATH="$node_dir/bin:$PATH"
+
+# --- Rust (rust-toolchain.toml) via rustup ---
+install_rust() {
+  if [[ ! -x "$HOME/.cargo/bin/rustup" ]]; then
+    curl -fsSL --compressed https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+  fi
+  # Reads rust-toolchain.toml; a no-op when the pinned toolchain is already installed.
+  "$HOME/.cargo/bin/rustup" toolchain install --no-self-update
+}
+step "rust toolchain" install_rust
+export PATH="$HOME/.cargo/bin:$PATH"
+
+# Login shells (Amp, supervised services) get the pinned Node and cargo first on PATH.
+profile_marker="# quasar: pinned Node and Rust toolchains"
+if ! grep -Fqx "$profile_marker" "$HOME/.bash_profile" 2>/dev/null; then
+  cat >> "$HOME/.bash_profile" <<EOF
+
+$profile_marker
+export PATH="$node_dir/bin:\$HOME/.cargo/bin:\$PATH"
+EOF
+fi
+
+# --- npm packages: npm ci only when node_modules does not match the lockfile ---
+install_npm_deps() {
+  # npm rewrites the hidden lockfile on every install; a checkout that changes
+  # package-lock.json makes it newer again.
+  if [[ node_modules/.package-lock.json -nt package-lock.json ]]; then
+    echo "node_modules is newer than package-lock.json"
+    return
+  fi
+  npm ci --no-fund --no-audit
+}
+step "npm dependencies" install_npm_deps
+
+# --- Warm the Cargo cache so the first `cargo test` / clippy only rebuilds the crate itself ---
+# Tauri's build script embeds the frontend; `dist/` must exist for the crate to compile.
+mkdir -p dist
+step "cargo fetch" bash -c "cd src-tauri && cargo fetch --locked"
+step "cargo test --no-run" bash -c "cd src-tauri && cargo test --locked --no-run --quiet"
+step "cargo clippy" bash -c "cd src-tauri && cargo clippy --locked --all-targets --quiet -- -D warnings"
+
+echo "Quasar orb setup complete."
