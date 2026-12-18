@@ -2,6 +2,14 @@
 
 Notable changes, newest first. The detailed record for September 2026 is `AUDIT.md` (findings, fix order, commits) and the git history. The long-form notes from before that are in git history under `AGENTS.md` (up to commit `c36207d`).
 
+## 2026-12-18: Weekly security audit passing again
+
+- The weekly `audit.yml` run had failed on master since October 12, and CI's `cargo audit` step since December 3: 13 RustSec advisories, every one with a fix. Updated `russh` 0.64.1 to 0.65.4 (RUSTSEC-2026-0495, plus upstream's GHSA-736f-c93q-9fwx and GHSA-9264-jvgf-6w2f fixes), `rusqlite` 0.40 to 0.41.1 with `rusqlite_migration` 2.7.0 (bundled `libsqlite3-sys` 0.39.1, RUSTSEC-2026-0459), and in the lockfile `tokio` 1.54.2, `serde_json` 1.0.157, `url` 2.5.9, `cookie` 0.18.4, `ecdsa` 0.17.1, `p521` 0.14.1, `crypto-bigint` 0.7.12, `ctutils` 0.4.9 and `curve25519-dalek` 5.1.0. All stay within the 1.95 MSRV.
+- russh 0.65 resolves `rsa` 0.10.0, which fixes RUSTSEC-2023-0071 (Marvin Attack), so that long-standing ignore is gone from `.cargo/audit.toml`, `deny.toml` and `SECURITY.md`. No advisory is ignored by `cargo audit` now.
+- `cargo deny` also failed: updated yanked `serde`/`serde_core`/`serde_derive` (1.0.230), `async-executor` (1.14.1) and `pin-project-lite` (0.2.19), and `rustix` to 1.1.6 (RUSTSEC-2026-0486, unsound). `chrono` is now flagged unmaintained (RUSTSEC-2026-0543) with no fixed release; `deny.toml` ignores it with the rationale in `SECURITY.md`.
+- russh 0.65 passes `PublicKeyOffer` / `VerifiedPublicKey` to the server auth callbacks; only the test SSH server (`ssh_test_server.rs`) implements them.
+- The npm side of the audit (critical Vite dev-server advisory GHSA-p4f5-76q4-ffq7 in 8.3.0–8.3.6) is fixed by Dependabot's npm group PR #117 (Vite 8.4.0), not here.
+
 ## 2026-10-21: Consolidated dependency security updates
 
 - Consolidated Dependabot PRs #87–#95: paired Tauri npm/Rust updates, russh 0.64.1, frontend tooling and Rust dependency updates, plus SHA-pinned setup-node 7.1.0 and upload-artifact 7.0.2. Overlapping Vite and source-map-js updates share one lockfile.

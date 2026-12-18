@@ -48,7 +48,7 @@ impl Handler for TestServer {
     async fn auth_publickey_offered(
         &mut self,
         _user: &str,
-        _public_key: &russh::keys::PublicKey,
+        _offer: russh::server::PublicKeyOffer<'_>,
     ) -> Result<Auth, Self::Error> {
         Ok(if self.policy.accept_publickey { Auth::Accept } else { Auth::reject() })
     }
@@ -56,7 +56,7 @@ impl Handler for TestServer {
     async fn auth_publickey(
         &mut self,
         user: &str,
-        _public_key: &russh::keys::PublicKey,
+        _key: russh::server::VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
         self.attempts.lock().unwrap().push(format!("publickey:{}", user));
         Ok(if self.policy.accept_publickey { Auth::Accept } else { Auth::reject() })
