@@ -74,6 +74,13 @@ in `src-tauri/.cargo/audit.toml` and `src-tauri/deny.toml` rather than silently 
   glib directly. It goes away with Tauri's GTK4 migration. `cargo audit` reports unsound
   advisories as warnings only, so only `deny.toml` needs to ignore it.
 
+- **[RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543)** (`chrono`
+  is unmaintained). A maintenance notice, not a vulnerability, and no release fixes it.
+  Quasar uses `chrono` directly for timestamps, and `cron`, `russh-sftp` and `russh-util`
+  depend on it too, so it stays in the tree either way. `cargo deny` fails on unmaintained
+  direct dependencies, so `deny.toml` ignores it; `cargo audit` only warns. Revisit with
+  a move to `jiff` or `time`.
+
 Resolved: **[RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071)**
 (`rsa` "Marvin Attack") was an accepted risk until December 2026. russh 0.65 resolves
 `rsa` 0.10.0, the first patched release, so its ignore was removed from both files.
