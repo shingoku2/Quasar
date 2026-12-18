@@ -67,22 +67,16 @@ Tracked, accepted risks in third-party dependencies — checked by `cargo audit`
 `cargo deny` in CI (`.github/workflows/ci.yml`) and suppressed with a documented rationale
 in `src-tauri/.cargo/audit.toml` and `src-tauri/deny.toml` rather than silently ignored:
 
-- **[RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071)** ("Marvin
-  Attack" timing side-channel in the `rsa` crate). Pulled in transitively by `russh`/
-  `ssh-key` for RSA SSH key support; no fixed version exists upstream yet. The attack
-  targets an RSA *decryption* oracle — Quasar only uses `rsa` via russh for SSH client
-  auth, which *signs* a challenge rather than decrypting attacker-supplied ciphertext, so
-  the specific timing oracle this advisory describes isn't reachable through that path.
-  Re-evaluate when russh/ssh-key bump past a fixed `rsa` release. GitHub aliases:
-  GHSA-c38w-74pg-36hr / GHSA-4grx-2x9w-596c (CVE-2023-49092, medium). This is what
-  GitHub's Dependabot flags for `src-tauri/Cargo.lock`. Re-checked September 24, 2026:
-  `rsa 0.10.0-rc.18` (the version in the lockfile) is still unpatched upstream.
 - **[RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429)** (unsoundness
   in `glib`'s `VariantStrIter`). Pulled in by Tauri's gtk-rs 0.18 stack on Linux
   (`glib 0.18.5`); it can't be upgraded from here. No crate in the tree (wry, tao,
   webkit2gtk, gtk, gio, muda, tauri) calls the affected iterator, and Quasar doesn't use
   glib directly. It goes away with Tauri's GTK4 migration. `cargo audit` reports unsound
   advisories as warnings only, so only `deny.toml` needs to ignore it.
+
+Resolved: **[RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071)**
+(`rsa` "Marvin Attack") was an accepted risk until December 2026. russh 0.65 resolves
+`rsa` 0.10.0, the first patched release, so its ignore was removed from both files.
 
 ## Temporary upstream updater pin
 

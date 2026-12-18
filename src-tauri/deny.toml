@@ -14,10 +14,6 @@ yanked = "deny"
 # Fetch the advisory DB with the git CLI (honours proxy/CA settings).
 git-fetch-with-cli = true
 ignore = [
-    # rsa "Marvin Attack" timing side channel. Reached only through russh for SSH client
-    # auth, which signs rather than decrypting attacker ciphertext; no patched release.
-    # Accepted risk, documented in SECURITY.md and .cargo/audit.toml (DEP-005, EDW-16).
-    { id = "RUSTSEC-2023-0071", reason = "rsa via russh: signing only, no decryption oracle; no fix upstream" },
     # glib 0.18 VariantStrIter unsoundness, via Tauri's gtk-rs 0.18 stack. No crate in the
     # tree (wry, tao, webkit2gtk, gtk, gio, muda, tauri) calls the affected iterator and
     # Quasar has no direct glib use (DEP-006). Goes away with Tauri's GTK4 migration.
