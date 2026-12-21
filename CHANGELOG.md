@@ -8,7 +8,7 @@ Notable changes, newest first. The detailed record for September 2026 is `AUDIT.
 - russh 0.65 resolves `rsa` 0.10.0, which fixes RUSTSEC-2023-0071 (Marvin Attack), so that long-standing ignore is gone from `.cargo/audit.toml`, `deny.toml` and `SECURITY.md`. No advisory is ignored by `cargo audit` now.
 - `cargo deny` also failed: updated yanked `serde`/`serde_core`/`serde_derive` (1.0.230), `async-executor` (1.14.1) and `pin-project-lite` (0.2.19), and `rustix` to 1.1.6 (RUSTSEC-2026-0486, unsound). `chrono` is now flagged unmaintained (RUSTSEC-2026-0543) with no fixed release; `deny.toml` ignores it with the rationale in `SECURITY.md`.
 - russh 0.65 passes `PublicKeyOffer` / `VerifiedPublicKey` to the server auth callbacks; only the test SSH server (`ssh_test_server.rs`) implements them.
-- The npm side of the audit (critical Vite dev-server advisory GHSA-p4f5-76q4-ffq7 in 8.3.0–8.3.6) is fixed by Dependabot's npm group PR #117 (Vite 8.4.0), not here.
+- The npm side of the audit failed too, on a critical Vite dev-server advisory (GHSA-p4f5-76q4-ffq7, Vite 8.3.0–8.3.6; it failed the Dec 21 weekly run first). Dependabot's npm group update from PR #117 is cherry-picked in: Vite 8.4.0, Vitest 5.1, React 19.3.1 and 12 other patch/minor bumps. `npm audit` on the resulting lockfile finds 0 vulnerabilities.
 
 ## 2026-10-21: Consolidated dependency security updates
 
