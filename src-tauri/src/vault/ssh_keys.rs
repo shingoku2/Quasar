@@ -158,6 +158,10 @@ impl SshKeyManager {
                     rows.iter()
                         .find(|k| matches!(k.trust_status, TrustStatus::Trusted) && k.fingerprint != fingerprint)
                 })
+                .or_else(|| {
+                    rows.iter()
+                        .find(|k| matches!(k.trust_status, TrustStatus::Trusted) && k.fingerprint == fingerprint)
+                })
                 .or_else(|| rows.first())
                 .cloned()
         }; // MutexGuard dropped here

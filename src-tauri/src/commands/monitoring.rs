@@ -20,6 +20,7 @@ pub(crate) fn add_alert_rule(
     state: State<'_, Arc<monitoring::AlertEngine>>,
     rule: monitoring::AlertRule,
 ) -> Result<(), String> {
+    monitoring::validate_rule(&rule)?;
     state
         .add_rule(rule)
         .map_err(|e| sanitize_error(e, "monitoring"))

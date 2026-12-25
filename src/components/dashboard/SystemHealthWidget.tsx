@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Server, AlertTriangle, Cpu, HardDrive, Shield } from 'lucide-react';
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
@@ -91,11 +91,21 @@ const SystemHealthWidget: React.FC<SystemHealthWidgetProps> = ({ variant = 'metr
   useVisiblePolling(fetchHostsHealth, 30000);
 
   // Fetch vault settings for auto-lock timeout (only for summary variant), refreshing when shown.
+  const vaultReqIdRef = useRef(0);
   const loadVaultTimeout = useCallback(() => {
     if (variant !== 'summary') return;
+    const reqId = ++vaultReqIdRef.current;
     invoke<VaultSettings>('get_vault_settings')
-      .then(settings => setVaultTimeout(settings.auto_lock_timeout_minutes))
-      .catch(() => setVaultTimeout(null));
+      .then(settings => {
+        if (vaultReqIdRef.current === reqId) {
+          setVaultTimeout(settings.auto_lock_timeout_minutes);
+        }
+      })
+      .catch(() => {
+        if (vaultReqIdRef.current === reqId) {
+          setVaultTimeout(null);
+        }
+      });
   }, [variant]);
   useOnViewShown(loadVaultTimeout);
 

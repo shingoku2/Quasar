@@ -22,10 +22,10 @@ pub struct HealthCheckResult {
     pub error: Option<String>,
 }
 
-/// Resolve an IP string or hostname to an `IpAddr` (with a 5 s DNS timeout).
-async fn resolve_ping_addr(host: &str) -> Result<std::net::IpAddr, String> {
+/// Resolve an IP string or hostname to one or more `IpAddr`s (with a 5 s DNS timeout).
+async fn resolve_ping_addrs(host: &str) -> Result<Vec<std::net::IpAddr>, String> {
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-        return Ok(ip);
+        return Ok(vec![ip]);
     }
     let addrs = timeout(
         Duration::from_secs(5),
@@ -34,31 +34,39 @@ async fn resolve_ping_addr(host: &str) -> Result<std::net::IpAddr, String> {
     .await
     .map_err(|_| "DNS lookup timed out".to_string())?
     .map_err(|_| "Could not resolve hostname".to_string())?;
-    addrs
-        .into_iter()
-        .next()
-        .map(|sa| sa.ip())
-        .ok_or_else(|| "Could not resolve hostname".to_string())
+    let mut unique = Vec::new();
+    for sa in addrs {
+        if !unique.contains(&sa.ip()) {
+            unique.push(sa.ip());
+        }
+    }
+    if unique.is_empty() {
+        Err("Could not resolve hostname".to_string())
+    } else {
+        Ok(unique)
+    }
 }
 
-/// Check if a host (IP or hostname) is reachable via ping
+/// Check if a host (IP or hostname) is reachable via ping, trying each resolved address.
 pub async fn check_ping(host: &str) -> Result<u32, String> {
     use surge_ping::{Client, Config, PingIdentifier, PingSequence};
 
-    let addr = resolve_ping_addr(host).await?;
-
+    let addrs = resolve_ping_addrs(host).await?;
     let client = Client::new(&Config::default()).map_err(|e| e.to_string())?;
     let payload = vec![0; 56];
-    let ident = PingIdentifier(rand::random::<u16>());
-    let seq = PingSequence(0);
+    let mut last_err = "Host unreachable".to_string();
 
-    let mut pinger = client.pinger(addr, ident).await;
-
-    match timeout(Duration::from_secs(2), pinger.ping(seq, &payload)).await {
-        Ok(Ok((_, dur))) => Ok(dur.as_millis() as u32),
-        Ok(Err(e)) => Err(format!("Ping error: {}", e)),
-        Err(_) => Err("Ping timeout".to_string()),
+    for addr in addrs {
+        let ident = PingIdentifier(rand::random::<u16>());
+        let seq = PingSequence(0);
+        let mut pinger = client.pinger(addr, ident).await;
+        match timeout(Duration::from_secs(2), pinger.ping(seq, &payload)).await {
+            Ok(Ok((_, dur))) => return Ok(dur.as_millis() as u32),
+            Ok(Err(e)) => last_err = format!("Ping error: {}", e),
+            Err(_) => last_err = "Ping timeout".to_string(),
+        }
     }
+    Err(last_err)
 }
 
 use tauri::AppHandle;
@@ -193,13 +201,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn resolve_ping_addr_handles_ips_and_hostnames() {
+    async fn resolve_ping_addrs_handles_ips_and_hostnames() {
         assert_eq!(
-            resolve_ping_addr("127.0.0.1").await.unwrap(),
-            "127.0.0.1".parse::<std::net::IpAddr>().unwrap()
+            resolve_ping_addrs("127.0.0.1").await.unwrap(),
+            vec!["127.0.0.1".parse::<std::net::IpAddr>().unwrap()]
         );
-        let localhost = resolve_ping_addr("localhost").await.unwrap();
-        assert!(localhost.is_loopback());
-        assert!(resolve_ping_addr("nonexistent.invalid.localdomain.test").await.is_err());
+        let localhost = resolve_ping_addrs("localhost").await.unwrap();
+        assert!(!localhost.is_empty());
+        assert!(localhost.iter().all(|ip| ip.is_loopback()));
+        assert!(resolve_ping_addrs("nonexistent.invalid.localdomain.test").await.is_err());
     }
 }

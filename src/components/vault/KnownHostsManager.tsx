@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Shield, Trash2, Search, AlertTriangle, CheckCircle, XCircle, HelpCircle } from 'lucide-react';
 import { getErrorMessage, isUserCancelled } from '../../lib/utils';
@@ -27,17 +27,23 @@ const KnownHostsManager: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
+  const requestIdRef = useRef(0);
 
   const loadHosts = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
     setIsLoading(true);
     setError('');
     try {
       const knownHosts = await invoke<KnownHost[]>('get_known_ssh_hosts');
+      if (requestIdRef.current !== requestId) return;
       setHosts(knownHosts);
     } catch (err) {
+      if (requestIdRef.current !== requestId) return;
       setError(getErrorMessage(err, 'Failed to load known hosts'));
     } finally {
-      setIsLoading(false);
+      if (requestIdRef.current === requestId) {
+        setIsLoading(false);
+      }
     }
   }, []);
 

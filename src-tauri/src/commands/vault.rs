@@ -227,7 +227,9 @@ pub(crate) async fn update_credential(
         .into_iter()
         .find(|c| c.id == credential_id)
         .ok_or_else(|| "Credential not found".to_string())?;
-    // Don't prompt for confirmation when the vault is locked and the write will fail anyway.
+    // Pre-check lock state so we don't prompt when already locked; `credential_access()` is
+    // intentionally acquired only *after* `confirm()` so the vault gate is never held across a
+    // blocking OS dialog (allowing auto-lock / password change to proceed without deadlocking).
     if vault_state.is_locked().await {
         return Err("Vault is locked".to_string());
     }

@@ -1153,7 +1153,7 @@ mod tests {
                 &master_key,
                 "Key Cred".to_string(),
                 "user".to_string(),
-                "secret".to_string(),
+                String::new(),
                 "ssh".to_string(),
                 None,
                 None,
@@ -1164,7 +1164,7 @@ mod tests {
             )
             .unwrap();
         // Corrupt encrypted_private_key with TEXT instead of BLOB.
-        let conn = Connection::open(&db_path).unwrap();
+        let conn = db::open_connection(&db_path).unwrap();
         conn.execute(
             "UPDATE credentials SET encrypted_private_key = 'not-a-blob' WHERE id = ?1",
             [&id],
@@ -1188,7 +1188,7 @@ mod tests {
                 &master_key,
                 "Bound Cred".to_string(),
                 "user".to_string(),
-                "secret".to_string(),
+                String::new(),
                 "ssh".to_string(),
                 Some("10.0.0.1".to_string()),
                 Some(22),

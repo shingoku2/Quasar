@@ -83,9 +83,9 @@ pub(crate) fn export_database(
     // which was vulnerable to SQL injection via a crafted dest_path.
     let src_conn =
         db::open_connection(src_str).map_err(|e| sanitize_error(e, "database"))?;
-    // Create/open destination and restrict permissions to owner before writing vault data (RSEC-009).
-    let mut dst_conn = rusqlite::Connection::open(&dest_path)
-        .map_err(|e| sanitize_error(e.to_string(), "database"))?;
+    // Create/open destination via db::open_connection (sets pragmas & owner-only perms before writing).
+    let mut dst_conn =
+        db::open_connection(&dest_path).map_err(|e| sanitize_error(e, "database"))?;
     db::restrict_to_owner(std::path::Path::new(&dest_path))
         .map_err(|e| sanitize_error(e, "database"))?;
     let backup = rusqlite::backup::Backup::new(&src_conn, &mut dst_conn)

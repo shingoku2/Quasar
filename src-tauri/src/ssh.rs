@@ -245,9 +245,10 @@ pub struct SshState {
 }
 
 /// How long a pre-connect cancellation tombstone is kept before eviction so
-/// repeated disconnects of closed/unknown IDs cannot leak memory or permanently
-/// poison session ID reuse.
-const PENDING_TOMBSTONE_TTL: Duration = Duration::from_secs(30);
+/// slow credential-gate waits still observe cancellation while repeated
+/// disconnects of unknown IDs cannot leak memory indefinitely.
+const PENDING_TOMBSTONE_TTL: Duration = Duration::from_secs(300);
+const MAX_PENDING_TOMBSTONES: usize = 256;
 
 #[derive(Default)]
 struct PendingConnectionState {
@@ -269,6 +270,18 @@ impl SshState {
             Some(at) => now.saturating_duration_since(at) < PENDING_TOMBSTONE_TTL,
             None => true,
         });
+        while pending.values().filter(|s| s.tombstone_at.is_some()).count() > MAX_PENDING_TOMBSTONES {
+            if let Some(oldest_key) = pending
+                .iter()
+                .filter_map(|(k, v)| v.tombstone_at.map(|at| (k.clone(), at)))
+                .min_by_key(|(_, at)| *at)
+                .map(|(k, _)| k)
+            {
+                pending.remove(&oldest_key);
+            } else {
+                break;
+            }
+        }
     }
 
     fn begin_pending_connection(&self, id: &str) -> Result<(), String> {
@@ -303,16 +316,19 @@ impl SshState {
             .lock()
             .map_err(|e| format!("Failed to acquire pending-session lock: {}", e))?;
         Self::prune_expired_tombstones(&mut pending);
+        let now = Instant::now();
         if let Some(state) = pending.get_mut(id) {
             state.cancelled = true;
+            state.tombstone_at = Some(now);
         } else {
             pending.insert(
                 id.to_string(),
                 PendingConnectionState {
                     cancelled: true,
-                    tombstone_at: Some(Instant::now()),
+                    tombstone_at: Some(now),
                 },
             );
+            Self::prune_expired_tombstones(&mut pending);
         }
         Ok(true)
     }

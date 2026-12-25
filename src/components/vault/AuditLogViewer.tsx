@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { FileText, Search, Filter, AlertCircle, CheckCircle, XCircle, Info } from 'lucide-react';
 import { getErrorMessage } from '../../lib/utils';
@@ -23,8 +23,10 @@ const AuditLogViewer: React.FC = () => {
   const [filterResult, setFilterResult] = useState<string>('all');
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
+  const requestIdRef = useRef(0);
 
   const loadAuditLogs = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
     setIsLoading(true);
     setError('');
     try {
@@ -34,11 +36,15 @@ const AuditLogViewer: React.FC = () => {
           offset: 0
         }
       });
+      if (requestIdRef.current !== requestId) return;
       setLogs(auditLogs);
     } catch (err) {
+      if (requestIdRef.current !== requestId) return;
       setError(getErrorMessage(err, 'Failed to load audit logs'));
     } finally {
-      setIsLoading(false);
+      if (requestIdRef.current === requestId) {
+        setIsLoading(false);
+      }
     }
   }, []);
 

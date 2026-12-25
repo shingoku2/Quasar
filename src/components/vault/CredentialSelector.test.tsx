@@ -164,7 +164,7 @@ describe('CredentialSelector', () => {
     mockInvoke.mockResolvedValueOnce([
       { id: '10', name: 'Mixed Case Host', username: 'admin', credential_type: 'ssh', host: 'Web01.Local' },
       { id: '11', name: 'Other Host', username: 'admin', credential_type: 'ssh', host: 'db01.local' },
-    ] as any);
+    ]);
 
     render(
       <CredentialSelector

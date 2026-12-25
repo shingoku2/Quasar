@@ -252,52 +252,71 @@ pub async fn download_file(
             canonical_parent.join(file_name)
         };
 
-        // Create local file
-        let mut local_file = fs::File::create(&resolved_local_path)
+        // Download into a sibling temp file and rename on success so an existing destination
+        // file is never truncated/deleted on failure, and a cancelled/timed-out future always
+        // removes its partial temp file via Drop.
+        struct TempFileGuard {
+            path: Option<std::path::PathBuf>,
+        }
+        impl Drop for TempFileGuard {
+            fn drop(&mut self) {
+                if let Some(ref p) = self.path {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+
+        let parent_dir = resolved_local_path
+            .parent()
+            .ok_or_else(|| "Invalid local path: missing parent directory".to_string())?;
+        let temp_name = format!(".quasar-download-{}.tmp", uuid::Uuid::new_v4());
+        let temp_path = parent_dir.join(temp_name);
+        let mut temp_guard = TempFileGuard {
+            path: Some(temp_path.clone()),
+        };
+
+        let mut local_file = fs::File::create(&temp_path)
             .await
-            .map_err(|e| format!("Failed to create local file: {}", e))?;
+            .map_err(|e| format!("Failed to create temporary download file: {}", e))?;
 
-        // Transfer data in chunks; remove the partial file if the transfer fails midway.
-        let transfer_result: Result<(), String> = async {
-            let mut buffer = vec![0u8; 32768]; // 32KB chunks
-            let mut bytes_transferred = 0u64;
+        let mut buffer = vec![0u8; 32768]; // 32KB chunks
+        let mut bytes_transferred = 0u64;
 
-            loop {
-                let bytes_read = remote_file
-                    .read(&mut buffer)
-                    .await
-                    .map_err(|e| format!("Failed to read remote file: {}", e))?;
+        loop {
+            let bytes_read = tokio::time::timeout(
+                Duration::from_secs(60),
+                remote_file.read(&mut buffer),
+            )
+            .await
+            .map_err(|_| "Timed out reading remote file".to_string())?
+            .map_err(|e| format!("Failed to read remote file: {}", e))?;
 
-                if bytes_read == 0 {
-                    break;
-                }
-
-                local_file
-                    .write_all(&buffer[..bytes_read])
-                    .await
-                    .map_err(|e| format!("Failed to write to local file: {}", e))?;
-
-                bytes_transferred += bytes_read as u64;
-
-                // Call progress callback if provided
-                if let Some(ref callback) = progress_callback {
-                    callback(bytes_transferred, file_size);
-                }
+            if bytes_read == 0 {
+                break;
             }
 
             local_file
-                .sync_all()
+                .write_all(&buffer[..bytes_read])
                 .await
-                .map_err(|e| format!("Failed to sync local file: {}", e))?;
-            Ok(())
-        }
-        .await;
+                .map_err(|e| format!("Failed to write to local file: {}", e))?;
 
-        drop(local_file);
-        if let Err(e) = transfer_result {
-            let _ = fs::remove_file(&resolved_local_path).await;
-            return Err(e);
+            bytes_transferred += bytes_read as u64;
+
+            if let Some(ref callback) = progress_callback {
+                callback(bytes_transferred, file_size);
+            }
         }
+
+        local_file
+            .sync_all()
+            .await
+            .map_err(|e| format!("Failed to sync local file: {}", e))?;
+        drop(local_file);
+
+        fs::rename(&temp_path, &resolved_local_path)
+            .await
+            .map_err(|e| format!("Failed to finalize downloaded file: {}", e))?;
+        temp_guard.path = None;
 
         sftp.close()
             .await

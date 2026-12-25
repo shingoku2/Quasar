@@ -58,6 +58,10 @@ struct SchedulerState {
     /// When each task last started, by task id; guards against re-running a task whose
     /// `last_run_at` couldn't be persisted.
     last_executed: Arc<Mutex<HashMap<String, DateTime<Utc>>>>,
+    /// Generation per active task id; bumped whenever a task appears after being absent
+    /// so an in-flight run from a removed task never re-adds a stale `last_executed` entry.
+    task_generations: Arc<Mutex<HashMap<String, u64>>>,
+    next_generation: std::sync::atomic::AtomicU64,
 }
 
 impl SchedulerState {
@@ -65,6 +69,8 @@ impl SchedulerState {
         Self {
             semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_TASKS)),
             last_executed: Arc::new(Mutex::new(HashMap::new())),
+            task_generations: Arc::new(Mutex::new(HashMap::new())),
+            next_generation: std::sync::atomic::AtomicU64::new(1),
         }
     }
 }
@@ -117,6 +123,20 @@ where
     Fut: std::future::Future<Output = Option<(String, DateTime<Utc>)>> + Send + 'static,
 {
     let active_ids: std::collections::HashSet<&str> = tasks.iter().map(|t| t.id.as_str()).collect();
+    {
+        let mut gens = state
+            .task_generations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        gens.retain(|id, _| active_ids.contains(id.as_str()));
+        for id in &active_ids {
+            gens.entry((*id).to_string()).or_insert_with(|| {
+                state
+                    .next_generation
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            });
+        }
+    }
     state
         .last_executed
         .lock()
@@ -142,8 +162,15 @@ where
             info!("scheduler: task '{}' is still running; skipping this tick", task.name);
             continue;
         };
+        let task_gen = state
+            .task_generations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&task.id)
+            .copied();
         let semaphore = state.semaphore.clone();
         let last_executed = state.last_executed.clone();
+        let task_generations = state.task_generations.clone();
         let fut = run(task, now);
         tokio::spawn(async move {
             let _running = running;
@@ -156,10 +183,18 @@ where
                 }
             };
             if let Some((task_id, ran_at)) = fut.await {
-                last_executed
+                let still_current = task_generations
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .insert(task_id, ran_at);
+                    .get(&task_id)
+                    .copied()
+                    == task_gen;
+                if still_current {
+                    last_executed
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(task_id, ran_at);
+                }
             }
         });
     }

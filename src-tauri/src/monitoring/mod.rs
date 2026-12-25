@@ -379,6 +379,14 @@ mod tests {
         engine.remove_rule("cpu-rule").unwrap();
         engine.add_rule(rule).unwrap();
 
+        // Evaluating a low metric must NOT emit a recovery for the removed rule's old state.
+        let mut low = high.clone();
+        low.cpu_usage_percent = 10.0;
+        let (low_alerts, low_recoveries) = engine.evaluate(&low);
+        assert!(low_alerts.is_empty());
+        assert!(low_recoveries.is_empty(), "stale triggered state must be cleared on remove");
+
+        // Evaluating a high metric must fire immediately (cooldown was cleared on remove).
         let (alerts_after_readd, recoveries) = engine.evaluate(&high);
         assert_eq!(alerts_after_readd.len(), 1, "cooldown must be cleared on remove/re-add");
         assert!(recoveries.is_empty());
