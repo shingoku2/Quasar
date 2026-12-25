@@ -2,6 +2,11 @@
 
 Notable changes, newest first. The detailed record for September 2026 is `AUDIT.md` (findings, fix order, commits) and the git history. The long-form notes from before that are in git history under `AGENTS.md` (up to commit `c36207d`).
 
+## 2026-12-25: Audit PR follow-up
+
+- SSH tab cancellation now covers attempts waiting for vault credentials. SFTP downloads preserve the permissions of an existing destination and abort if those permissions cannot be applied.
+- Removed the Qodana workflow, Rust scanner configuration, and generated SARIF report.
+
 ## 2026-12-24: Full codebase audit fixes, dead code cleanup, and dependency updates
 
 - **Vault & security**: `delete_credential` now requires an unlocked vault (`credential_access()`); `update_credential` validates `host` and `port` and trims whitespace-only hosts to `NULL`; `sftp_list_directory` validates `remote_path`; `start_ssh_tunnel` validates the resolved SSH username; `get_credential_conn` propagates SQLite column-type errors on key/passphrase columns (Invariant 7); `verify_host_key_by_fingerprint` checks all `COLLATE NOCASE` rows and prioritizes `Rejected` and mismatched `Trusted` rows; `native_confirm::confirm` holds `DialogGuard` inside `spawn_blocking` so the gate stays held while the OS dialog is open and releases on panic; `export_database` opens via `db::open_connection` and restricts permissions before writing; internal DB/OS errors are sanitized while preserving user-facing vault and alert-rule validation messages.

@@ -244,9 +244,8 @@ pub struct SshState {
     pending_connections: Arc<Mutex<HashMap<String, PendingConnectionState>>>,
 }
 
-/// How long a pre-connect cancellation tombstone is kept before eviction so
-/// slow credential-gate waits still observe cancellation while repeated
-/// disconnects of unknown IDs cannot leak memory indefinitely.
+/// How long a disconnect that arrives before the connect request is retained.
+/// Registered connections keep their cancellation state until the request exits.
 const PENDING_TOMBSTONE_TTL: Duration = Duration::from_secs(300);
 const MAX_PENDING_TOMBSTONES: usize = 256;
 
@@ -254,6 +253,17 @@ const MAX_PENDING_TOMBSTONES: usize = 256;
 struct PendingConnectionState {
     cancelled: bool,
     tombstone_at: Option<Instant>,
+}
+
+pub(crate) struct PendingConnection<'a> {
+    state: &'a SshState,
+    id: String,
+}
+
+impl Drop for PendingConnection<'_> {
+    fn drop(&mut self) {
+        self.state.finish_pending_connection(&self.id);
+    }
 }
 
 impl SshState {
@@ -301,13 +311,20 @@ impl SshState {
         Self::prune_expired_tombstones(&mut pending);
         if let Some(state) = pending.get(id) {
             if state.cancelled {
-                pending.remove(id);
+                if state.tombstone_at.is_some() {
+                    pending.remove(id);
+                }
                 return Err("Session connection was cancelled".to_string());
             }
             return Err("Session is already connecting".to_string());
         }
         pending.insert(id.to_string(), PendingConnectionState::default());
         Ok(())
+    }
+
+    pub(crate) fn register_pending_connection(&self, id: &str) -> Result<PendingConnection<'_>, String> {
+        self.begin_pending_connection(id)?;
+        Ok(PendingConnection { state: self, id: id.to_owned() })
     }
 
     fn mark_pending_cancelled(&self, id: &str) -> Result<bool, String> {
@@ -399,8 +416,8 @@ fn drain_utf8_chunk(buf: &mut Vec<u8>, flush_all: bool) -> String {
     out
 }
 
-pub async fn connect_ssh(
-    state: tauri::State<'_, SshState>,
+pub(crate) async fn connect_ssh(
+    state: &SshState,
     app_handle: AppHandle,
     id: String,
     host: String,
@@ -412,9 +429,10 @@ pub async fn connect_ssh(
     key_passphrase: Option<String>,
     enable_agent_forwarding: bool,
 ) -> Result<(), String> {
-    state.begin_pending_connection(&id)?;
+    if state.is_pending_cancelled(&id)? {
+        return Err("Session connection was cancelled".to_string());
+    }
 
-    let result = async {
     validation::validate_port(port)?;
     validation::validate_username(&user)?;
 
@@ -697,10 +715,6 @@ pub async fn connect_ssh(
     });
 
     Ok(())
-    }
-    .await;
-    state.finish_pending_connection(&id);
-    result
 }
 
 #[tauri::command]
@@ -885,11 +899,14 @@ mod host_key_approval_tests {
     #[test]
     fn pending_connection_cancellation_is_tracked() {
         let state = SshState::new();
-        state.begin_pending_connection("session-1").unwrap();
+        let pending = state.register_pending_connection("session-1").unwrap();
         assert!(state.mark_pending_cancelled("session-1").unwrap());
         assert!(state.is_pending_cancelled("session-1").unwrap());
-        state.finish_pending_connection("session-1");
-        assert!(state.mark_pending_cancelled("session-1").unwrap());
+        assert!(state.register_pending_connection("session-1").is_err());
+        assert!(state.is_pending_cancelled("session-1").unwrap());
+        drop(pending);
+        assert!(!state.is_pending_cancelled("session-1").unwrap());
+        assert!(state.register_pending_connection("session-1").is_ok());
     }
 
     #[test]

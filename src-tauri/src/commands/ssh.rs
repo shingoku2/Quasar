@@ -65,10 +65,12 @@ pub(crate) async fn connect_ssh(
     password: Option<String>,
     credential_id: Option<String>,
 ) -> Result<(), String> {
+    // Register before the credential gate can block so closing the tab cancels this attempt.
+    let _pending = ssh_state.register_pending_connection(&id)?;
     let SshLogin { username, password, key_path, private_key, key_passphrase } =
         resolve_ssh_login(&vault_state, &credential_manager, credential_id, &host, user, password).await?;
     ssh::connect_ssh(
-        ssh_state,
+        ssh_state.inner(),
         app,
         id,
         host,

@@ -275,11 +275,6 @@ pub async fn download_file(
             path: Some(temp_path.clone()),
         };
 
-        let existing_perms = fs::metadata(&resolved_local_path)
-            .await
-            .ok()
-            .map(|m| m.permissions());
-
         let mut open_opts = fs::OpenOptions::new();
         open_opts.write(true).create_new(true);
         #[cfg(unix)]
@@ -319,15 +314,29 @@ pub async fn download_file(
             }
         }
 
+        match fs::metadata(&resolved_local_path).await {
+            Ok(metadata) => {
+                let permissions = metadata.permissions();
+                #[cfg(windows)]
+                if permissions.readonly() {
+                    return Err("Download destination is read-only".to_string());
+                }
+                local_file
+                    .set_permissions(permissions)
+                    .await
+                    .map_err(|e| format!("Failed to preserve download permissions: {}", e))?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!("Failed to read download destination metadata: {}", error));
+            }
+        }
+
         local_file
             .sync_all()
             .await
             .map_err(|e| format!("Failed to sync local file: {}", e))?;
         drop(local_file);
-
-        if let Some(perms) = existing_perms {
-            let _ = fs::set_permissions(&temp_path, perms).await;
-        }
 
         fs::rename(&temp_path, &resolved_local_path)
             .await
