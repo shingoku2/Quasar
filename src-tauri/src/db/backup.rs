@@ -107,7 +107,9 @@ pub(crate) async fn import_database_at(
     source_conn
         .execute_batch("SELECT count(*) FROM sqlite_master;")
         .map_err(|_| "Source is not a valid SQLite database".to_string())?;
-    if !is_recognized_quasar_database(&source_conn)? {
+    if !is_recognized_quasar_database(&source_conn)
+        .map_err(|e| sanitize_error(e, "database"))?
+    {
         return Err(
             "Source is a valid SQLite file but is not a recognized Quasar backup".to_string(),
         );
@@ -193,7 +195,7 @@ pub(crate) fn replace_database_blocking(
     if db_path.exists() {
         // Start from a clean destination so no previous backup's WAL lingers.
         let _ = std::fs::remove_file(&backup_path);
-        let src = db::open_connection(db_path_str)?;
+        let src = db::open_connection(db_path_str).map_err(|e| sanitize_error(e, "database"))?;
         let mut dst = rusqlite::Connection::open(&backup_path)
             .map_err(|e| sanitize_error(e.to_string(), "database"))?;
         rusqlite::backup::Backup::new(&src, &mut dst)
@@ -201,12 +203,12 @@ pub(crate) fn replace_database_blocking(
             .run_to_completion(100, std::time::Duration::from_millis(0), None)
             .map_err(|e| sanitize_error(e.to_string(), "database"))?;
         drop(dst);
-        db::restrict_to_owner(&backup_path)?;
+        db::restrict_to_owner(&backup_path).map_err(|e| sanitize_error(e, "database"))?;
     }
 
     // Restore into the live database file in place.
     let src = source_conn;
-    let mut dst = db::open_connection(db_path_str)?;
+    let mut dst = db::open_connection(db_path_str).map_err(|e| sanitize_error(e, "database"))?;
     rusqlite::backup::Backup::new(&src, &mut dst)
         .map_err(|e| sanitize_error(e.to_string(), "database"))?
         .run_to_completion(100, std::time::Duration::from_millis(0), None)

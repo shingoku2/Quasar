@@ -51,10 +51,10 @@ const HealthCheckBadge: React.FC<HealthCheckBadgeProps> = ({ host, className = '
     return (
       <span 
         className={`inline-flex items-center space-x-1 text-green-500 ${className}`}
-        title={`Reachable${status.latency_ms ? ` (${status.latency_ms}ms)` : ''}`}
+        title={`Reachable${status.latency_ms != null ? ` (${status.latency_ms}ms)` : ''}`}
       >
         <CheckCircle className="h-3 w-3" />
-        {status.latency_ms && (
+        {status.latency_ms != null && (
           <span className="text-[10px]">{status.latency_ms}ms</span>
         )}
       </span>

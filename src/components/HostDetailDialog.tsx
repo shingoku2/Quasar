@@ -183,7 +183,7 @@ const HostDetailDialog: React.FC<HostDetailDialogProps> = ({
                   </div>
                 )}
 
-                {host.latency_ms && (
+                {host.latency_ms != null && (
                   <div className="bg-bg-root rounded-lg p-4">
                     <p className="text-xs text-gray-500 uppercase tracking-wider mb-2">Latency</p>
                     <p className="text-white font-medium">{host.latency_ms}ms</p>
@@ -198,7 +198,7 @@ const HostDetailDialog: React.FC<HostDetailDialogProps> = ({
                   {/* Offline saved hosts are clickable on the topology, so don't assume Online. */}
                   <div className={cn('w-3 h-3 rounded-full', host.is_alive ? 'bg-green-500' : 'bg-slate-500')} />
                   <span className="text-white font-medium">{host.is_alive ? 'Online' : 'Offline'}</span>
-                  {host.latency_ms && (
+                  {host.latency_ms != null && (
                     <span className="text-gray-500 text-sm">({host.latency_ms}ms latency)</span>
                   )}
                 </div>

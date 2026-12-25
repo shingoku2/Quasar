@@ -34,7 +34,7 @@ pub(crate) async fn resolve_ssh_login(
     let access = vault_state
         .credential_access()
         .await
-        .map_err(|e| sanitize_error(e, "vault"))?;
+        .map_err(errors::user_facing_vault_error)?;
     let cred = credential_manager
         .get_credential(access.key(), &cid)
         .map_err(|e| sanitize_error(e, "credential"))?;
@@ -65,10 +65,12 @@ pub(crate) async fn connect_ssh(
     password: Option<String>,
     credential_id: Option<String>,
 ) -> Result<(), String> {
+    // Register before the credential gate can block so closing the tab cancels this attempt.
+    let _pending = ssh_state.register_pending_connection(&id)?;
     let SshLogin { username, password, key_path, private_key, key_passphrase } =
         resolve_ssh_login(&vault_state, &credential_manager, credential_id, &host, user, password).await?;
     ssh::connect_ssh(
-        ssh_state,
+        ssh_state.inner(),
         app,
         id,
         host,
@@ -110,6 +112,7 @@ pub(crate) async fn start_ssh_tunnel(
     validate_port(remote_port)?;
     let SshLogin { username, password, key_path, private_key, key_passphrase } =
         resolve_ssh_login(&vault_state, &credential_manager, credential_id, &ssh_host, ssh_user, password).await?;
+    validate_username(&username)?;
     ssh_tunnel::start_tunnel(
         app,
         tunnel_state.inner(),

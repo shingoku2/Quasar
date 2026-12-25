@@ -55,11 +55,13 @@ pub(crate) fn get_saved_hosts_from_conn(conn: &rusqlite::Connection) -> Result<V
                 port: row.get::<_, i64>(3)?,
                 username: row.get(4)?,
                 protocol: row.get::<_, String>(5)?,
-                credential_id: row.get::<_, Option<String>>(6).ok().flatten(),
+                credential_id: row.get::<_, Option<String>>(6)?,
             })
         })
         .map_err(|e| e.to_string())?;
-    let hosts: Vec<SavedHost> = rows.filter_map(|r| r.ok()).collect();
+    let hosts: Vec<SavedHost> = rows
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
     Ok(hosts)
 }
 
@@ -81,7 +83,7 @@ pub(crate) fn get_saved_host_by_id(
                 port: row.get(3)?,
                 username: row.get(4)?,
                 protocol: row.get(5)?,
-                credential_id: row.get::<_, Option<String>>(6).ok().flatten(),
+                credential_id: row.get::<_, Option<String>>(6)?,
             })
         },
     )
@@ -238,16 +240,6 @@ pub(crate) fn remove_saved_hosts_in_conn(
     tx.commit().map_err(|e| e.to_string())?;
     Ok(removed)
 }
-/// Resolve hostname to an IP for ping. Returns None if resolution fails.
-pub(crate) async fn resolve_to_ip(address: &str, port: i64) -> Option<String> {
-    let port = port.clamp(1, 65535) as u16;
-    tokio::net::lookup_host((address, port))
-        .await
-        .ok()
-        .and_then(|mut addrs| addrs.next())
-        .map(|sa| sa.ip().to_string())
-}
-
 /// How many hosts are probed at once by `get_remote_hosts_health`.
 ///
 /// Each probe is a DNS lookup, an ICMP ping and (when a credential is linked) a
@@ -255,53 +247,41 @@ pub(crate) async fn resolve_to_ip(address: &str, port: i64) -> Option<String> {
 /// the size of the inventory — on a 30 second poll that overlapped badly.
 pub(crate) const MAX_CONCURRENT_HOST_CHECKS: usize = 16;
 
-/// Probe a single host: resolve, ping, and optionally collect SSH metrics.
+/// Probe a single host: resolve (trying all DNS addresses), ping, and optionally collect SSH metrics.
 pub(crate) async fn probe_host(
     app: AppHandle,
     host: SavedHost,
     credential: Option<vault::credentials::Credential>,
 ) -> RemoteHostMetric {
     let port_u16 = host.port.clamp(1, 65535) as u16;
-    let ping_target = if host.address.parse::<std::net::IpAddr>().is_ok() {
-        Some(host.address.clone())
-    } else {
-        resolve_to_ip(&host.address, host.port).await
-    };
-
-    let (reachable, latency_ms, error, metrics) = match ping_target {
-        Some(ref ip) => match health::check_ping(ip).await {
-            Ok(ms) => {
-                let mut metrics = None;
-                if let Some(cred) = credential {
-                    let password = if cred.password.is_empty() {
-                        None
-                    } else {
-                        Some(cred.password.as_str())
-                    };
-                    let ssh_result = health::check_ssh_health(
-                        app,
-                        ip,
-                        port_u16,
-                        &cred.username,
-                        password,
-                        true,
-                        cred.key_path.as_deref(),
-                        cred.private_key.as_deref(),
-                        cred.key_passphrase.as_deref(),
-                    )
-                    .await;
-                    metrics = ssh_result.metrics;
-                }
-                (true, Some(ms), None, metrics)
+    let (reachable, latency_ms, error, metrics) = match health::check_ping(&host.address).await {
+        Ok(ms) => {
+            let mut metrics = None;
+            if let Some(cred) = credential {
+                let password = if cred.password.is_empty() {
+                    None
+                } else {
+                    Some(cred.password.as_str())
+                };
+                // Pass `host.address` (not a resolved IP) so host-key pin lookup
+                // and the SSH connection pool key match the saved host record.
+                let ssh_result = health::check_ssh_health(
+                    app,
+                    &host.address,
+                    port_u16,
+                    &cred.username,
+                    password,
+                    true,
+                    cred.key_path.as_deref(),
+                    cred.private_key.as_deref(),
+                    cred.key_passphrase.as_deref(),
+                )
+                .await;
+                metrics = ssh_result.metrics;
             }
-            Err(e) => (false, None, Some(e), None),
-        },
-        None => (
-            false,
-            None,
-            Some("Could not resolve hostname".to_string()),
-            None,
-        ),
+            (true, Some(ms), None, metrics)
+        }
+        Err(e) => (false, None, Some(e), None),
     };
 
     RemoteHostMetric {
