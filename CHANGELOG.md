@@ -2,7 +2,12 @@
 
 Notable changes, newest first. The detailed record for September 2026 is `AUDIT.md` (findings, fix order, commits) and the git history. The long-form notes from before that are in git history under `AGENTS.md` (up to commit `c36207d`).
 
-## 2026-12-18: Weekly security audit passing again
+## 2026-12-25: Dependency audit fixes for PR #128
+
+- Updated `es-toolkit` to 1.54.0 and `parse5` to 8.1.1 in the npm lockfile to address GHSA-mc5p-3gj7-h877 and GHSA-wp8c-jm64-5g84. `parse5` also brings in `entities` 9.0.0.
+- Brought the Rust audit and `cargo deny` fixes from PR #123 into PR #128. The frontend dependency versions from PR #128 remain in place.
+
+## 2026-12-18: Weekly security audit fixes in PR #123
 
 - The weekly `audit.yml` run had failed on master since October 12, and CI's `cargo audit` step since December 3: 13 RustSec advisories, every one with a fix. Updated `russh` 0.64.1 to 0.65.4 (RUSTSEC-2026-0495, plus upstream's GHSA-736f-c93q-9fwx and GHSA-9264-jvgf-6w2f fixes), `rusqlite` 0.40 to 0.41.1 with `rusqlite_migration` 2.7.0 (bundled `libsqlite3-sys` 0.39.1, RUSTSEC-2026-0459), and in the lockfile `tokio` 1.54.2, `serde_json` 1.0.157, `url` 2.5.9, `cookie` 0.18.4, `ecdsa` 0.17.1, `p521` 0.14.1, `crypto-bigint` 0.7.12, `ctutils` 0.4.9 and `curve25519-dalek` 5.1.0. All stay within the 1.95 MSRV.
 - russh 0.65 resolves `rsa` 0.10.0, which fixes RUSTSEC-2023-0071 (Marvin Attack), so that long-standing ignore is gone from `.cargo/audit.toml`, `deny.toml` and `SECURITY.md`. No advisory is ignored by `cargo audit` now.
