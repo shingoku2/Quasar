@@ -2,6 +2,10 @@
 
 Notable changes, newest first. The detailed record for September 2026 is `AUDIT.md` (findings, fix order, commits) and the git history. The long-form notes from before that are in git history under `AGENTS.md` (up to commit `c36207d`).
 
+## 2026-12-25: Remove Qodana
+
+- Removed the Qodana workflow, Rust scanner configuration, and generated SARIF report.
+
 ## 2026-12-25: Dependency audit fixes for PR #128
 
 - Updated `es-toolkit` to 1.54.0 and `parse5` to 8.1.1 in the npm lockfile to address GHSA-mc5p-3gj7-h877 and GHSA-wp8c-jm64-5g84. `parse5` also brings in `entities` 9.0.0.
@@ -44,7 +48,7 @@ Notable changes, newest first. The detailed record for September 2026 is `AUDIT.
 
 ## 2026-09-28: Inspection triage and docs refresh
 
-- Qodana and RustRover inspection exports are kept in `audit/` (`qodana.sarif.json`, `RustRover Checks/`). Triaged: the Rust "errors" (a `check_password` argument count, `TempAuditDb::manager`, unused `sysinfo`/`rusqlite_migration`, detached modules) are analyzer false positives; clippy and the tests are clean.
+- Triaged the Qodana and RustRover inspection exports. The reported Rust errors (a `check_password` argument count, `TempAuditDb::manager`, unused `sysinfo`/`rusqlite_migration`, and detached modules) were analyzer false positives. Clippy and the tests passed.
 - The Qodana workflow follows the CI rules: its action is pinned to a commit SHA (v2026.1.3, the release `@v2026.1` already resolved to), its token has read-only contents (write only for checks and PR comments), and its push trigger targets `master` instead of the nonexistent `main`. The unused root `qodana.yaml` (an unedited starter template) is gone; the workflow's config is `src-tauri/qodana.yaml`.
 - Removed two light-theme CSS overrides no element used (`.text-gray-900`, `.scrollbar-thumb:hover`). New tests for the Discovery view and `DiscoveryState`.
 - Docs checked against the code: `SECURITY_MODEL.md` lists the audit events actually logged (the table named three that never existed), the real 90-day audit retention, and the colon-hex host-key fingerprint format; `SECURITY.md` documents the `glib` advisory `deny.toml` already ignores; `SCHEMA.md` points at `db/migrations.rs`; `CORE_WORKFLOWS.md` says a locked vault fails a scheduled run rather than skipping it; `ARCHITECTURE.md` names `background.rs` as the idle-timeout emitter.
