@@ -173,28 +173,28 @@ impl VaultState {
         // encryption key can be read out of (audit RSEC-001).
         let salt = crate::crypto::generate_salt()?;
         let keys = kdf::derive_v2(master_password.expose_secret().as_bytes(), salt.as_str())?;
-        Self::write_v2_kdf_state(&conn, salt.as_str(), &keys.verifier)?;
+        let mut conn = conn;
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("Failed to begin vault initialization transaction: {}", e))?;
+        Self::write_v2_kdf_state(&tx, salt.as_str(), &keys.verifier)?;
 
-        conn.execute(
+        let now = chrono::Utc::now().timestamp();
+        tx.execute(
             "INSERT OR REPLACE INTO vault_settings (key, value, updated_at) VALUES (?1, ?2, ?3)",
-            rusqlite::params!["vault_initialized", "true", chrono::Utc::now().timestamp()],
+            rusqlite::params!["vault_initialized", "true", now],
         )
         .map_err(|e| format!("Failed to mark vault as initialized: {}", e))?;
 
-        conn.execute(
+        tx.execute(
             "INSERT OR REPLACE INTO vault_settings (key, value, updated_at) VALUES (?1, ?2, ?3)",
-            rusqlite::params!["auto_lock_timeout", "15", chrono::Utc::now().timestamp()],
+            rusqlite::params!["auto_lock_timeout", "15", now],
         )
         .map_err(|e| format!("Failed to store auto-lock timeout: {}", e))?;
 
-        inner.settings.vault_initialized = true;
-
-        inner.master_key = Some(MasterKey { key: *keys.enc_key });
-        inner.last_activity = Some(Instant::now());
-
-        // Log audit event
+        // Log audit event inside the same transaction
         Self::log_audit_event(
-            &conn,
+            &tx,
             "vault_initialize",
             None,
             None,
@@ -203,6 +203,13 @@ impl VaultState {
             "success",
             None,
         )?;
+
+        tx.commit()
+            .map_err(|e| format!("Failed to commit vault initialization: {}", e))?;
+
+        inner.settings.vault_initialized = true;
+        inner.master_key = Some(MasterKey { key: *keys.enc_key });
+        inner.last_activity = Some(Instant::now());
 
         Ok(())
     }
@@ -444,6 +451,7 @@ impl VaultState {
 
     /// Shared credential-gate guard for credential operations that don't need the key
     /// (deletes), so they can't interleave with the rekey transaction either.
+    #[cfg(test)]
     pub async fn credential_gate(&self) -> OwnedRwLockReadGuard<()> {
         self.credential_gate.clone().read_owned().await
     }
@@ -532,7 +540,10 @@ mod tests {
             .unwrap()
             .as_nanos();
         let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let db_path = format!("test_vault_{}_{}.db", timestamp, seq);
+        let db_path = std::env::temp_dir()
+            .join(format!("test_vault_{}_{}.db", timestamp, seq))
+            .to_string_lossy()
+            .into_owned();
 
         let conn = rusqlite::Connection::open(&db_path).expect("Failed to open test database");
 

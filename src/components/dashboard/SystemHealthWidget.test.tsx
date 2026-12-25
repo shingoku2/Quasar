@@ -14,17 +14,22 @@ vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn(),
 }));
 
-// Mock the visibility polling hook to just execute the callback
-vi.mock('../../hooks/useViewVisibility', () => ({
-  useVisiblePolling: vi.fn((callback) => {
-    // We'll call this manually in tests or we can auto-call it here.
-    // For predictability in testing, let's just make it available to be called
-    // or run it once immediately. Let's auto-run it once for simplicity if it's not null.
-    if (callback) {
-      callback();
-    }
-  }),
-}));
+// Mock the visibility hooks to execute callbacks once on mount
+vi.mock('../../hooks/useViewVisibility', async () => {
+  const React = await import('react');
+  return {
+    useVisiblePolling: vi.fn((callback) => {
+      if (callback) {
+        callback();
+      }
+    }),
+    useOnViewShown: vi.fn((callback) => {
+      React.useEffect(() => {
+        if (callback) callback();
+      }, [callback]);
+    }),
+  };
+});
 
 const mockInvoke = vi.mocked(invoke);
 const mockListen = vi.mocked(listen);

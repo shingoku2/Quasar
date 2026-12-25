@@ -51,12 +51,18 @@ const AIAssistant: React.FC = () => {
   const [generating, setGenerating] = useState(false);
   const isSending = useRef(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const unlistenRef = useRef<() => void | undefined>(undefined);
+  const unlistenRef = useRef<(() => void) | undefined>(undefined);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
     checkStatus();
     return () => {
-      if (unlistenRef.current) unlistenRef.current();
+      mountedRef.current = false;
+      if (unlistenRef.current) {
+        unlistenRef.current();
+        unlistenRef.current = undefined;
+      }
     };
   }, []);
 
@@ -124,9 +130,11 @@ const AIAssistant: React.FC = () => {
   const checkStatus = async () => {
     try {
       const isConnected = await invoke<boolean>('check_ai_status');
+      if (!mountedRef.current) return;
       if (isConnected) {
         setStatus('connected');
         const availableModels = await invoke<string[]>('list_ai_models');
+        if (!mountedRef.current) return;
         setModels(availableModels);
         if (availableModels.length > 0) {
           setSelectedModel(availableModels[0]);
@@ -136,7 +144,7 @@ const AIAssistant: React.FC = () => {
       }
     } catch (err) {
       console.error('Failed to check AI status:', err);
-      setStatus('disconnected');
+      if (mountedRef.current) setStatus('disconnected');
     }
   };
 
@@ -156,10 +164,17 @@ const AIAssistant: React.FC = () => {
 
     try {
       // Cleanup previous listener if any (safety)
-      if (unlistenRef.current) unlistenRef.current();
+      if (unlistenRef.current) {
+        unlistenRef.current();
+        unlistenRef.current = undefined;
+      }
 
       // Set up listener for stream
       const unlisten = await listen<ChatResponse>('ai-chat-response', (event) => {
+        if (!mountedRef.current) {
+          unlisten();
+          return;
+        }
         if (event.payload.done) {
           setGenerating(false);
           isSending.current = false;
@@ -178,9 +193,18 @@ const AIAssistant: React.FC = () => {
           });
         }
       });
+      if (!mountedRef.current) {
+        unlisten();
+        return;
+      }
       unlistenRef.current = unlisten;
 
       const networkContext = await buildNetworkContextMessage();
+      if (!mountedRef.current) {
+        unlisten();
+        unlistenRef.current = undefined;
+        return;
+      }
 
       await invoke('send_ai_chat', {
         model: selectedModel,
@@ -188,8 +212,10 @@ const AIAssistant: React.FC = () => {
       });
     } catch (err) {
       console.error('Failed to send chat:', err);
-      setMessages(prev => [...prev, { role: 'system', content: `Error: ${err}` }]);
-      setGenerating(false);
+      if (mountedRef.current) {
+        setMessages(prev => [...prev, { role: 'system', content: `Error: ${err}` }]);
+        setGenerating(false);
+      }
       isSending.current = false;
       if (unlistenRef.current) {
         unlistenRef.current();

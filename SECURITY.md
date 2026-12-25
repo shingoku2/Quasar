@@ -73,6 +73,10 @@ in `src-tauri/.cargo/audit.toml` and `src-tauri/deny.toml` rather than silently 
   webkit2gtk, gtk, gio, muda, tauri) calls the affected iterator, and Quasar doesn't use
   glib directly. It goes away with Tauri's GTK4 migration. `cargo audit` reports unsound
   advisories as warnings only, so only `deny.toml` needs to ignore it.
+- **[RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543)** (`chrono`
+  marked unmaintained). No vulnerability is reported; migrating Quasar's timestamp and
+  cron handling to `jiff` or `time` is tracked separately. `cargo audit` reports
+  unmaintained advisories as warnings only, so only `deny.toml` needs to ignore it.
 
 - **[RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543)** (`chrono`
   is unmaintained). A maintenance notice, not a vulnerability, and no release fixes it.

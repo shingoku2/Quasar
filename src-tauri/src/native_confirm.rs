@@ -79,13 +79,40 @@ pub fn display_text(s: &str) -> String {
 /// Shows a native OK/Cancel dialog and returns `Err(DECLINED)` unless the user confirms.
 /// Only one dialog is open at a time, requests right after a decline are refused, and an
 /// instant answer is treated as a decline (see `MIN_HUMAN_RESPONSE`).
+struct DialogGuard {
+    finished: bool,
+}
+
+impl DialogGuard {
+    fn acquire() -> Result<Self, String> {
+        begin_dialog()?;
+        Ok(Self { finished: false })
+    }
+
+    fn finish(mut self, accepted: bool) {
+        self.finished = true;
+        end_dialog(accepted);
+    }
+}
+
+impl Drop for DialogGuard {
+    fn drop(&mut self) {
+        if !self.finished {
+            end_dialog(false);
+        }
+    }
+}
+
 pub async fn confirm(app: &AppHandle, title: &str, message: String, ok_label: &str) -> Result<(), String> {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-    begin_dialog()?;
+    let guard = DialogGuard::acquire()?;
     let shown_at = Instant::now();
     let app = app.clone();
     let title = title.to_string();
     let ok_label = ok_label.to_string();
+    // Move `guard` into `spawn_blocking` so `GATE.open` stays held until the OS
+    // dialog actually closes, even if the async caller is cancelled/dropped; if
+    // the blocking closure panics, `DialogGuard::drop` still releases the gate.
     let confirmed = tauri::async_runtime::spawn_blocking(move || {
         let mut builder = app
             .dialog()
@@ -96,12 +123,13 @@ pub async fn confirm(app: &AppHandle, title: &str, message: String, ok_label: &s
         if let Some(window) = app.get_webview_window("main") {
             builder = builder.parent(&window);
         }
-        builder.blocking_show()
+        let raw = builder.blocking_show();
+        let ok = raw && accepted(true, shown_at.elapsed());
+        guard.finish(ok);
+        ok
     })
     .await;
-    let confirmed = matches!(confirmed, Ok(true)) && accepted(true, shown_at.elapsed());
-    end_dialog(confirmed);
-    if confirmed {
+    if matches!(confirmed, Ok(true)) {
         Ok(())
     } else {
         Err(DECLINED.to_string())
@@ -139,6 +167,8 @@ mod tests {
     use super::*;
     use crate::vault::TrustStatus;
 
+    static TEST_GATE_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn instant_answers_do_not_confirm() {
         assert!(!accepted(true, Duration::from_millis(50)), "an Enter already in flight");
@@ -148,6 +178,12 @@ mod tests {
 
     #[test]
     fn one_dialog_at_a_time_and_a_cooldown_after_decline() {
+        let _serial = TEST_GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        {
+            let mut g = GATE.lock().unwrap_or_else(|e| e.into_inner());
+            g.open = false;
+            g.last_decline = None;
+        }
         begin_dialog().unwrap();
         assert!(begin_dialog().is_err(), "a second dialog is refused while one is open");
         end_dialog(false);
@@ -191,5 +227,25 @@ mod tests {
         assert!(trust_change_needs_confirm(rejected.as_ref(), &TrustStatus::Changed));
         assert!(trust_change_needs_confirm(rejected.as_ref(), &TrustStatus::Trusted));
         assert!(!trust_change_needs_confirm(rejected.as_ref(), &TrustStatus::Rejected));
+    }
+
+    #[test]
+    fn dialog_guard_releases_gate_on_drop() {
+        let _serial = TEST_GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        {
+            let mut g = GATE.lock().unwrap_or_else(|e| e.into_inner());
+            g.open = false;
+            g.last_decline = None;
+        }
+        {
+            let _guard = DialogGuard::acquire().expect("first acquire must succeed");
+            assert!(DialogGuard::acquire().is_err(), "second concurrent acquire must fail");
+        }
+        // Dropping `_guard` must have released `open` so the gate is not wedged.
+        {
+            let mut g = GATE.lock().unwrap_or_else(|e| e.into_inner());
+            assert!(!g.open, "DialogGuard drop must clear open flag");
+            g.last_decline = None;
+        }
     }
 }
