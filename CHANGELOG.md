@@ -6,6 +6,7 @@ Notable changes, newest first. The detailed record for September 2026 is `AUDIT.
 
 - Updated `es-toolkit` to 1.54.0 and `parse5` to 8.1.1 in the npm lockfile to address GHSA-mc5p-3gj7-h877 and GHSA-wp8c-jm64-5g84. `parse5` also brings in `entities` 9.0.0.
 - Brought the Rust audit and `cargo deny` fixes from PR #123 into PR #128. The frontend dependency versions from PR #128 remain in place.
+- Updated `tao` to 0.37.2 to address the X11 display-handle crash reported in RUSTSEC-2026-0717.
 
 ## 2026-12-18: Weekly security audit fixes in PR #123
 
