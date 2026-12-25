@@ -275,7 +275,19 @@ pub async fn download_file(
             path: Some(temp_path.clone()),
         };
 
-        let mut local_file = fs::File::create(&temp_path)
+        let existing_perms = fs::metadata(&resolved_local_path)
+            .await
+            .ok()
+            .map(|m| m.permissions());
+
+        let mut open_opts = fs::OpenOptions::new();
+        open_opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            open_opts.mode(0o600);
+        }
+        let mut local_file = open_opts
+            .open(&temp_path)
             .await
             .map_err(|e| format!("Failed to create temporary download file: {}", e))?;
 
@@ -312,6 +324,10 @@ pub async fn download_file(
             .await
             .map_err(|e| format!("Failed to sync local file: {}", e))?;
         drop(local_file);
+
+        if let Some(perms) = existing_perms {
+            let _ = fs::set_permissions(&temp_path, perms).await;
+        }
 
         fs::rename(&temp_path, &resolved_local_path)
             .await

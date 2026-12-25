@@ -316,16 +316,17 @@ impl SshState {
             .lock()
             .map_err(|e| format!("Failed to acquire pending-session lock: {}", e))?;
         Self::prune_expired_tombstones(&mut pending);
-        let now = Instant::now();
         if let Some(state) = pending.get_mut(id) {
+            // Active pending connection: `finish_pending_connection` removes it when
+            // `connect_ssh` exits, so leave `tombstone_at` as-is (None) to prevent
+            // pruning from dropping cancellation while the attempt is still in flight.
             state.cancelled = true;
-            state.tombstone_at = Some(now);
         } else {
             pending.insert(
                 id.to_string(),
                 PendingConnectionState {
                     cancelled: true,
-                    tombstone_at: Some(now),
+                    tombstone_at: Some(Instant::now()),
                 },
             );
             Self::prune_expired_tombstones(&mut pending);

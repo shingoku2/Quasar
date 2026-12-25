@@ -209,8 +209,26 @@ impl AlertEngine {
             .rules
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        rules.retain(|r| r.id != rule.id);
+        let criteria_changed = rules.iter().find(|r| r.id == rule.id).is_some_and(|prev| {
+            std::mem::discriminant(&prev.metric) != std::mem::discriminant(&rule.metric)
+                || std::mem::discriminant(&prev.operator) != std::mem::discriminant(&rule.operator)
+                || prev.threshold.to_bits() != rule.threshold.to_bits()
+                || std::mem::discriminant(&prev.severity) != std::mem::discriminant(&rule.severity)
+        });
+        let rule_id = rule.id.clone();
+        rules.retain(|r| r.id != rule_id);
         rules.push(rule);
+        if criteria_changed {
+            // Hold `rules` while clearing state (same lock order as `evaluate`).
+            self.cooldown_tracker
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(&rule_id);
+            self.last_alert_state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(&rule_id);
+        }
         Ok(())
     }
 
