@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Shield, Trash2, Search, AlertTriangle, CheckCircle, XCircle, HelpCircle } from 'lucide-react';
 import { getErrorMessage, isUserCancelled } from '../../lib/utils';
+import { useOnViewShown } from '../../hooks/useViewVisibility';
 
 /**
  * `SshHostKey` as the backend serializes it (vault/ssh_keys.rs). Timestamps are Unix
@@ -27,7 +28,7 @@ const KnownHostsManager: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const loadHosts = async () => {
+  const loadHosts = useCallback(async () => {
     setIsLoading(true);
     setError('');
     try {
@@ -38,11 +39,9 @@ const KnownHostsManager: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  };
-
-  useEffect(() => {
-    loadHosts();
   }, []);
+
+  useOnViewShown(loadHosts);
 
   // The backend asks for confirmation in a native dialog (a webview prompt could be
   // bypassed by a compromised webview), so there's no confirm() here.

@@ -53,6 +53,9 @@ fn require_password_auth(password: &str) -> Result<(), String> {
 /// Progress callback for file transfer operations
 pub type ProgressCallback = Box<dyn Fn(u64, u64) + Send + Sync>;
 
+const SFTP_OPEN_TIMEOUT: Duration = Duration::from_secs(30);
+const SFTP_LIST_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Connects to `host`:`port`. Non-interactive: the host key must already be trusted.
 async fn connect(
     app_handle: AppHandle,
@@ -60,8 +63,13 @@ async fn connect(
     port: u16,
 ) -> Result<client::Handle<SftpClient>, String> {
     let handler = SftpClient { app_handle, host: host.to_string(), port };
+    let config = client::Config {
+        keepalive_interval: Some(Duration::from_secs(15)),
+        keepalive_max: 3,
+        ..Default::default()
+    };
     crate::ssh_connect::connect_with_diagnostics(
-        Arc::new(client::Config::default()),
+        Arc::new(config),
         host,
         port,
         handler,
@@ -76,24 +84,28 @@ async fn open_sftp(
     username: &str,
     password: &str,
 ) -> Result<SftpSession, String> {
-    let auth_res = session
-        .authenticate_password(username, password)
-        .await
-        .map_err(|e| format!("Authentication error: {}", e))?;
-    if !matches!(auth_res, client::AuthResult::Success) {
-        return Err("Authentication failed".to_string());
-    }
-    let channel = session
-        .channel_open_session()
-        .await
-        .map_err(|e| format!("Failed to open channel: {}", e))?;
-    channel
-        .request_subsystem(true, "sftp")
-        .await
-        .map_err(|e| format!("Failed to request SFTP subsystem: {}", e))?;
-    SftpSession::new(channel.into_stream())
-        .await
-        .map_err(|e| format!("Failed to create SFTP session: {}", e))
+    tokio::time::timeout(SFTP_OPEN_TIMEOUT, async {
+        let auth_res = session
+            .authenticate_password(username, password)
+            .await
+            .map_err(|e| format!("Authentication error: {}", e))?;
+        if !matches!(auth_res, client::AuthResult::Success) {
+            return Err("Authentication failed".to_string());
+        }
+        let channel = session
+            .channel_open_session()
+            .await
+            .map_err(|e| format!("Failed to open channel: {}", e))?;
+        channel
+            .request_subsystem(true, "sftp")
+            .await
+            .map_err(|e| format!("Failed to request SFTP subsystem: {}", e))?;
+        SftpSession::new(channel.into_stream())
+            .await
+            .map_err(|e| format!("Failed to create SFTP session: {}", e))
+    })
+    .await
+    .map_err(|_| "SFTP session setup timed out".to_string())?
 }
 
 /// Ends the SSH session, whatever the operation's result.
@@ -245,38 +257,47 @@ pub async fn download_file(
             .await
             .map_err(|e| format!("Failed to create local file: {}", e))?;
 
-        // Transfer data in chunks
-        let mut buffer = vec![0u8; 32768]; // 32KB chunks
-        let mut bytes_transferred = 0u64;
+        // Transfer data in chunks; remove the partial file if the transfer fails midway.
+        let transfer_result: Result<(), String> = async {
+            let mut buffer = vec![0u8; 32768]; // 32KB chunks
+            let mut bytes_transferred = 0u64;
 
-        loop {
-            let bytes_read = remote_file
-                .read(&mut buffer)
-                .await
-                .map_err(|e| format!("Failed to read remote file: {}", e))?;
+            loop {
+                let bytes_read = remote_file
+                    .read(&mut buffer)
+                    .await
+                    .map_err(|e| format!("Failed to read remote file: {}", e))?;
 
-            if bytes_read == 0 {
-                break;
+                if bytes_read == 0 {
+                    break;
+                }
+
+                local_file
+                    .write_all(&buffer[..bytes_read])
+                    .await
+                    .map_err(|e| format!("Failed to write to local file: {}", e))?;
+
+                bytes_transferred += bytes_read as u64;
+
+                // Call progress callback if provided
+                if let Some(ref callback) = progress_callback {
+                    callback(bytes_transferred, file_size);
+                }
             }
 
             local_file
-                .write_all(&buffer[..bytes_read])
+                .sync_all()
                 .await
-                .map_err(|e| format!("Failed to write to local file: {}", e))?;
-
-            bytes_transferred += bytes_read as u64;
-
-            // Call progress callback if provided
-            if let Some(ref callback) = progress_callback {
-                callback(bytes_transferred, file_size);
-            }
+                .map_err(|e| format!("Failed to sync local file: {}", e))?;
+            Ok(())
         }
+        .await;
 
-        // Close files
-        local_file
-            .sync_all()
-            .await
-            .map_err(|e| format!("Failed to sync local file: {}", e))?;
+        drop(local_file);
+        if let Err(e) = transfer_result {
+            let _ = fs::remove_file(&resolved_local_path).await;
+            return Err(e);
+        }
 
         sftp.close()
             .await
@@ -309,9 +330,9 @@ pub async fn list_directory(
         let sftp = open_sftp(&mut session, username, password).await?;
 
         // Read directory - russh-sftp returns a Vec of entries
-        let entries = sftp
-            .read_dir(remote_path)
+        let entries = tokio::time::timeout(SFTP_LIST_TIMEOUT, sftp.read_dir(remote_path))
             .await
+            .map_err(|_| "Reading remote directory timed out".to_string())?
             .map_err(|e| format!("Failed to read directory: {}", e))?;
 
         let files: Vec<RemoteFile> = entries

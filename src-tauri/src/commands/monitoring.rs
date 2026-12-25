@@ -20,7 +20,9 @@ pub(crate) fn add_alert_rule(
     state: State<'_, Arc<monitoring::AlertEngine>>,
     rule: monitoring::AlertRule,
 ) -> Result<(), String> {
-    state.add_rule(rule)
+    state
+        .add_rule(rule)
+        .map_err(|e| sanitize_error(e, "monitoring"))
 }
 
 #[tauri::command]
@@ -28,7 +30,9 @@ pub(crate) fn remove_alert_rule(
     state: State<'_, Arc<monitoring::AlertEngine>>,
     rule_id: String,
 ) -> Result<(), String> {
-    state.remove_rule(&rule_id)
+    state
+        .remove_rule(&rule_id)
+        .map_err(|e| sanitize_error(e, "monitoring"))
 }
 
 #[tauri::command]

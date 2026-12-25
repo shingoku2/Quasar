@@ -116,6 +116,13 @@ where
     R: Fn(TaskRow, DateTime<Utc>) -> Fut,
     Fut: std::future::Future<Output = Option<(String, DateTime<Utc>)>> + Send + 'static,
 {
+    let active_ids: std::collections::HashSet<&str> = tasks.iter().map(|t| t.id.as_str()).collect();
+    state
+        .last_executed
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|id, _| active_ids.contains(id.as_str()));
+
     let guard_duration = chrono::Duration::seconds(CHECK_INTERVAL_SECS as i64);
     for task in tasks {
         if !is_due(&task.cron_expression, task.last_run_at, now) {

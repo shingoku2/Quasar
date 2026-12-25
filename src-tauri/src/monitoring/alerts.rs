@@ -204,13 +204,26 @@ impl AlertEngine {
             )
             .map_err(|e| format!("Failed to save alert rule: {}", e))?;
         }
+        let rule_id = rule.id.clone();
         // Recover from poison so a single panicked holder doesn't cascade.
         let mut rules = self
             .rules
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        rules.retain(|r| r.id != rule.id);
+        let replaced = rules.iter().any(|r| r.id == rule_id);
+        rules.retain(|r| r.id != rule_id);
         rules.push(rule);
+        drop(rules);
+        if replaced {
+            self.cooldown_tracker
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(&rule_id);
+            self.last_alert_state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(&rule_id);
+        }
         Ok(())
     }
 
@@ -225,6 +238,15 @@ impl AlertEngine {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         rules.retain(|r| r.id != rule_id);
+        drop(rules);
+        self.cooldown_tracker
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(rule_id);
+        self.last_alert_state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(rule_id);
         Ok(())
     }
 

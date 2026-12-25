@@ -33,9 +33,13 @@ const SshHostKeyPrompt: React.FC<SshHostKeyPromptProps> = ({
   const [copied, setCopied] = useState(false);
 
   const copyFingerprint = async () => {
-    await navigator.clipboard.writeText(fingerprint);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(fingerprint);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      console.error('Failed to copy fingerprint', err);
+    }
   };
 
   return (

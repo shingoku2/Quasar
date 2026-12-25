@@ -22,11 +22,30 @@ pub struct HealthCheckResult {
     pub error: Option<String>,
 }
 
-/// Check if a host is reachable via ping
+/// Resolve an IP string or hostname to an `IpAddr` (with a 5 s DNS timeout).
+async fn resolve_ping_addr(host: &str) -> Result<std::net::IpAddr, String> {
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return Ok(ip);
+    }
+    let addrs = timeout(
+        Duration::from_secs(5),
+        tokio::net::lookup_host((host, 0u16)),
+    )
+    .await
+    .map_err(|_| "DNS lookup timed out".to_string())?
+    .map_err(|_| "Could not resolve hostname".to_string())?;
+    addrs
+        .into_iter()
+        .next()
+        .map(|sa| sa.ip())
+        .ok_or_else(|| "Could not resolve hostname".to_string())
+}
+
+/// Check if a host (IP or hostname) is reachable via ping
 pub async fn check_ping(host: &str) -> Result<u32, String> {
     use surge_ping::{Client, Config, PingIdentifier, PingSequence};
 
-    let addr: std::net::IpAddr = host.parse().map_err(|_| "Invalid IP address".to_string())?;
+    let addr = resolve_ping_addr(host).await?;
 
     let client = Client::new(&Config::default()).map_err(|e| e.to_string())?;
     let payload = vec![0; 56];
@@ -171,5 +190,16 @@ mod tests {
         assert!(result.reachable);
         assert_eq!(result.latency_ms, Some(10));
         assert!(result.error.is_none());
+    }
+
+    #[tokio::test]
+    async fn resolve_ping_addr_handles_ips_and_hostnames() {
+        assert_eq!(
+            resolve_ping_addr("127.0.0.1").await.unwrap(),
+            "127.0.0.1".parse::<std::net::IpAddr>().unwrap()
+        );
+        let localhost = resolve_ping_addr("localhost").await.unwrap();
+        assert!(localhost.is_loopback());
+        assert!(resolve_ping_addr("nonexistent.invalid.localdomain.test").await.is_err());
     }
 }

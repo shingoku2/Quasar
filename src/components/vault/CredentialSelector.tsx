@@ -53,9 +53,10 @@ const CredentialSelector: React.FC<CredentialSelectorProps> = ({
       
       if (hostAddress) {
         const types = allowedTypes ?? SSH_CREDENTIAL_TYPES;
+        const normalizedHost = hostAddress.trim().toLowerCase();
         creds = creds.filter(c => 
           types.includes(c.credential_type) && 
-          (!c.host || c.host === hostAddress)
+          (!c.host?.trim() || c.host.trim().toLowerCase() === normalizedHost)
         );
       } else if (allowedTypes) {
         creds = creds.filter(c => allowedTypes.includes(c.credential_type));

@@ -79,9 +79,33 @@ pub fn display_text(s: &str) -> String {
 /// Shows a native OK/Cancel dialog and returns `Err(DECLINED)` unless the user confirms.
 /// Only one dialog is open at a time, requests right after a decline are refused, and an
 /// instant answer is treated as a decline (see `MIN_HUMAN_RESPONSE`).
+struct DialogGuard {
+    finished: bool,
+}
+
+impl DialogGuard {
+    fn acquire() -> Result<Self, String> {
+        begin_dialog()?;
+        Ok(Self { finished: false })
+    }
+
+    fn finish(mut self, accepted: bool) {
+        self.finished = true;
+        end_dialog(accepted);
+    }
+}
+
+impl Drop for DialogGuard {
+    fn drop(&mut self) {
+        if !self.finished {
+            end_dialog(false);
+        }
+    }
+}
+
 pub async fn confirm(app: &AppHandle, title: &str, message: String, ok_label: &str) -> Result<(), String> {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-    begin_dialog()?;
+    let guard = DialogGuard::acquire()?;
     let shown_at = Instant::now();
     let app = app.clone();
     let title = title.to_string();
@@ -100,7 +124,7 @@ pub async fn confirm(app: &AppHandle, title: &str, message: String, ok_label: &s
     })
     .await;
     let confirmed = matches!(confirmed, Ok(true)) && accepted(true, shown_at.elapsed());
-    end_dialog(confirmed);
+    guard.finish(confirmed);
     if confirmed {
         Ok(())
     } else {
@@ -191,5 +215,27 @@ mod tests {
         assert!(trust_change_needs_confirm(rejected.as_ref(), &TrustStatus::Changed));
         assert!(trust_change_needs_confirm(rejected.as_ref(), &TrustStatus::Trusted));
         assert!(!trust_change_needs_confirm(rejected.as_ref(), &TrustStatus::Rejected));
+    }
+
+    #[test]
+    fn dialog_guard_releases_gate_on_drop() {
+        let _lock = GATE.lock();
+        drop(_lock);
+        // Reset gate state for isolation
+        {
+            let mut g = GATE.lock().unwrap_or_else(|e| e.into_inner());
+            g.open = false;
+            g.last_decline = None;
+        }
+        {
+            let _guard = DialogGuard::acquire().expect("first acquire must succeed");
+            assert!(DialogGuard::acquire().is_err(), "second concurrent acquire must fail");
+        }
+        // Dropping `_guard` must have released `open` so the gate is not wedged.
+        {
+            let mut g = GATE.lock().unwrap_or_else(|e| e.into_inner());
+            assert!(!g.open, "DialogGuard drop must clear open flag");
+            g.last_decline = None;
+        }
     }
 }

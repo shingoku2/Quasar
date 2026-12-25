@@ -160,6 +160,27 @@ describe('CredentialSelector', () => {
     });
   });
 
+  it('matches host-bound credentials case-insensitively', async () => {
+    mockInvoke.mockResolvedValueOnce([
+      { id: '10', name: 'Mixed Case Host', username: 'admin', credential_type: 'ssh', host: 'Web01.Local' },
+      { id: '11', name: 'Other Host', username: 'admin', credential_type: 'ssh', host: 'db01.local' },
+    ] as any);
+
+    render(
+      <CredentialSelector
+        hostAddress="web01.local"
+        onSelect={onSelect}
+        onCancel={onCancel}
+        onManualEntry={onManualEntry}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Mixed Case Host')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('Other Host')).not.toBeInTheDocument();
+  });
+
   it('shows the target host address when hostAddress prop is given', async () => {
     render(
       <CredentialSelector

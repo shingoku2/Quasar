@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { FileText, Search, Filter, AlertCircle, CheckCircle, XCircle, Info } from 'lucide-react';
 import { getErrorMessage } from '../../lib/utils';
+import { useOnViewShown } from '../../hooks/useViewVisibility';
 
 interface AuditLogEntry {
   id: string;
@@ -23,11 +24,7 @@ const AuditLogViewer: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    loadAuditLogs();
-  }, []);
-
-  const loadAuditLogs = async () => {
+  const loadAuditLogs = useCallback(async () => {
     setIsLoading(true);
     setError('');
     try {
@@ -43,7 +40,9 @@ const AuditLogViewer: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, []);
+
+  useOnViewShown(loadAuditLogs);
 
   // ⚡ Bolt: Removed effect-synchronized state (`filteredLogs` + `applyFilters` + `useEffect`)
   // and replaced it with `useMemo`. This prevents redundant re-renders caused by setting state

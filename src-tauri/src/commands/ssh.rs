@@ -34,7 +34,7 @@ pub(crate) async fn resolve_ssh_login(
     let access = vault_state
         .credential_access()
         .await
-        .map_err(|e| sanitize_error(e, "vault"))?;
+        .map_err(errors::user_facing_vault_error)?;
     let cred = credential_manager
         .get_credential(access.key(), &cid)
         .map_err(|e| sanitize_error(e, "credential"))?;
@@ -110,6 +110,7 @@ pub(crate) async fn start_ssh_tunnel(
     validate_port(remote_port)?;
     let SshLogin { username, password, key_path, private_key, key_passphrase } =
         resolve_ssh_login(&vault_state, &credential_manager, credential_id, &ssh_host, ssh_user, password).await?;
+    validate_username(&username)?;
     ssh_tunnel::start_tunnel(
         app,
         tunnel_state.inner(),

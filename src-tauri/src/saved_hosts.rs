@@ -59,7 +59,9 @@ pub(crate) fn get_saved_hosts_from_conn(conn: &rusqlite::Connection) -> Result<V
             })
         })
         .map_err(|e| e.to_string())?;
-    let hosts: Vec<SavedHost> = rows.filter_map(|r| r.ok()).collect();
+    let hosts: Vec<SavedHost> = rows
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
     Ok(hosts)
 }
 
@@ -238,14 +240,18 @@ pub(crate) fn remove_saved_hosts_in_conn(
     tx.commit().map_err(|e| e.to_string())?;
     Ok(removed)
 }
-/// Resolve hostname to an IP for ping. Returns None if resolution fails.
+/// Resolve hostname to an IP for ping, with a 5 s timeout. Returns None if resolution fails or times out.
 pub(crate) async fn resolve_to_ip(address: &str, port: i64) -> Option<String> {
     let port = port.clamp(1, 65535) as u16;
-    tokio::net::lookup_host((address, port))
-        .await
-        .ok()
-        .and_then(|mut addrs| addrs.next())
-        .map(|sa| sa.ip().to_string())
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        tokio::net::lookup_host((address, port)),
+    )
+    .await
+    .ok()?
+    .ok()
+    .and_then(|mut addrs| addrs.next())
+    .map(|sa| sa.ip().to_string())
 }
 
 /// How many hosts are probed at once by `get_remote_hosts_health`.
@@ -278,9 +284,11 @@ pub(crate) async fn probe_host(
                     } else {
                         Some(cred.password.as_str())
                     };
+                    // Pass `host.address` (not the resolved IP) so host-key pin lookup
+                    // and the SSH connection pool key match the saved host record.
                     let ssh_result = health::check_ssh_health(
                         app,
-                        ip,
+                        &host.address,
                         port_u16,
                         &cred.username,
                         password,

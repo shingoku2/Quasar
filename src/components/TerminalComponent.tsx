@@ -128,28 +128,39 @@ const TerminalComponent: React.FC<TerminalComponentProps> = ({
         let unlistenTimeout: (() => void) | undefined;
         let isMounted = true;
 
+        const cleanupListeners = () => {
+            if (unlistenData) { unlistenData(); unlistenData = undefined; }
+            if (unlistenClosed) { unlistenClosed(); unlistenClosed = undefined; }
+            if (unlistenStats) { unlistenStats(); unlistenStats = undefined; }
+            if (unlistenTimeout) { unlistenTimeout(); unlistenTimeout = undefined; }
+        };
+
         const initSession = async () => {
             try {
                 term.write(`Connecting to ${host} as ${username}...\r\n`);
                 
                 unlistenData = await listen<string>(`ssh_data_${sessionId}`, (event) => {
-                    term.write(event.payload);
+                    if (isMounted) term.write(event.payload);
                 });
+                if (!isMounted) { cleanupListeners(); return; }
                 
                 unlistenClosed = await listen(`ssh_closed_${sessionId}`, () => {
-                    term.write('\r\nConnection closed.\r\n');
+                    if (isMounted) term.write('\r\nConnection closed.\r\n');
                 });
+                if (!isMounted) { cleanupListeners(); return; }
 
                 unlistenStats = await listen<{bandwidth: string, latency: number}>(`ssh_stats_${sessionId}`, (event) => {
-                    setBandwidth(event.payload.bandwidth);
-                    setLatency(event.payload.latency);
+                    if (isMounted) {
+                        setBandwidth(event.payload.bandwidth);
+                        setLatency(event.payload.latency);
+                    }
                 });
+                if (!isMounted) { cleanupListeners(); return; }
 
                 unlistenTimeout = await listen(`ssh_timeout_${sessionId}`, () => {
-                    term.write('\r\nSession timed out due to inactivity.\r\n');
+                    if (isMounted) term.write('\r\nSession timed out due to inactivity.\r\n');
                 });
-
-                if (!isMounted) return;
+                if (!isMounted) { cleanupListeners(); return; }
 
                 await invoke('connect_ssh', { 
                     id: sessionId,
@@ -168,6 +179,9 @@ const TerminalComponent: React.FC<TerminalComponentProps> = ({
                         rows: term.rows, 
                         cols: term.cols 
                     }).catch(console.error);
+                } else {
+                    // Component unmounted while connect_ssh was in flight; ensure backend session closes.
+                    invoke('disconnect_ssh', { id: sessionId }).catch(() => {});
                 }
 
             } catch (err) {

@@ -47,10 +47,15 @@ pub(crate) fn get_app_info(app: AppHandle) -> Result<AppInfo, String> {
 
 #[tauri::command]
 pub(crate) fn clear_metrics_data(app: AppHandle) -> Result<(), String> {
-    let conn = app_db_connection(&app)?;
-    conn.execute("DELETE FROM metrics_history", [])
+    let mut conn = app_db_connection(&app)?;
+    let tx = conn
+        .transaction()
         .map_err(|e| sanitize_error(e.to_string(), "database"))?;
-    conn.execute("DELETE FROM alert_history", [])
+    tx.execute("DELETE FROM metrics_history", [])
+        .map_err(|e| sanitize_error(e.to_string(), "database"))?;
+    tx.execute("DELETE FROM alert_history", [])
+        .map_err(|e| sanitize_error(e.to_string(), "database"))?;
+    tx.commit()
         .map_err(|e| sanitize_error(e.to_string(), "database"))?;
     Ok(())
 }
@@ -71,19 +76,27 @@ pub(crate) fn export_database(
     if !src.exists() {
         return Err("Database file not found".to_string());
     }
+    let src_str = src
+        .to_str()
+        .ok_or_else(|| "Invalid database path".to_string())?;
     // Use the rusqlite backup API instead of VACUUM INTO string interpolation,
     // which was vulnerable to SQL injection via a crafted dest_path.
     let src_conn =
-        rusqlite::Connection::open(&src).map_err(|e| sanitize_error(e.to_string(), "database"))?;
+        db::open_connection(src_str).map_err(|e| sanitize_error(e, "database"))?;
+    // Create/open destination and restrict permissions to owner before writing vault data (RSEC-009).
     let mut dst_conn = rusqlite::Connection::open(&dest_path)
         .map_err(|e| sanitize_error(e.to_string(), "database"))?;
+    db::restrict_to_owner(std::path::Path::new(&dest_path))
+        .map_err(|e| sanitize_error(e, "database"))?;
     let backup = rusqlite::backup::Backup::new(&src_conn, &mut dst_conn)
         .map_err(|e| sanitize_error(e.to_string(), "database"))?;
     backup
         .run_to_completion(100, std::time::Duration::from_millis(0), None)
         .map_err(|e| sanitize_error(e.to_string(), "database"))?;
-    // The export carries the encrypted vault; owner-only like the live DB (RSEC-009).
-    db::restrict_to_owner(std::path::Path::new(&dest_path))?;
+    drop(backup);
+    drop(dst_conn);
+    db::restrict_to_owner(std::path::Path::new(&dest_path))
+        .map_err(|e| sanitize_error(e, "database"))?;
     Ok(())
 }
 

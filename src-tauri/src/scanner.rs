@@ -118,28 +118,9 @@ async fn scan_port(ip: IpAddr, port: u16) -> bool {
 
 async fn resolve_hostname(ip: IpAddr) -> Option<String> {
     // Perform reverse DNS lookup using blocking DNS resolution
-    let ip_clone = ip;
     match timeout(
         Duration::from_secs(2),
-        tokio::task::spawn_blocking(move || {
-            use std::net::ToSocketAddrs;
-            // Create a socket address for reverse lookup
-            let socket_addr = format!("{}:0", ip_clone);
-
-            // Try to resolve the hostname
-            // Note: This uses the system's DNS resolver
-            match socket_addr.to_socket_addrs() {
-                Ok(mut addrs) => {
-                    if let Some(addr) = addrs.next() {
-                        // Try reverse lookup using DNS
-                        dns_lookup::lookup_addr(&addr.ip()).ok()
-                    } else {
-                        None
-                    }
-                }
-                Err(_) => None,
-            }
-        }),
+        tokio::task::spawn_blocking(move || dns_lookup::lookup_addr(&ip).ok()),
     )
     .await
     {

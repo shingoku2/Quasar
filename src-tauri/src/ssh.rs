@@ -233,8 +233,6 @@ impl client::Handler for Client {
 
 pub struct SshConnection {
     pub disconnect_tx: tokio::sync::mpsc::Sender<()>,
-    #[allow(dead_code)]
-    pub bytes_received: Arc<AtomicU64>,
     pub last_activity: Arc<Mutex<Instant>>,
     pub stats_cancel_tx: tokio::sync::mpsc::Sender<()>,
     pub write_tx: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
@@ -246,9 +244,15 @@ pub struct SshState {
     pending_connections: Arc<Mutex<HashMap<String, PendingConnectionState>>>,
 }
 
+/// How long a pre-connect cancellation tombstone is kept before eviction so
+/// repeated disconnects of closed/unknown IDs cannot leak memory or permanently
+/// poison session ID reuse.
+const PENDING_TOMBSTONE_TTL: Duration = Duration::from_secs(30);
+
 #[derive(Default)]
 struct PendingConnectionState {
     cancelled: bool,
+    tombstone_at: Option<Instant>,
 }
 
 impl SshState {
@@ -257,6 +261,14 @@ impl SshState {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             pending_connections: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    fn prune_expired_tombstones(pending: &mut HashMap<String, PendingConnectionState>) {
+        let now = Instant::now();
+        pending.retain(|_, state| match state.tombstone_at {
+            Some(at) => now.saturating_duration_since(at) < PENDING_TOMBSTONE_TTL,
+            None => true,
+        });
     }
 
     fn begin_pending_connection(&self, id: &str) -> Result<(), String> {
@@ -273,6 +285,7 @@ impl SshState {
             .pending_connections
             .lock()
             .map_err(|e| format!("Failed to acquire pending-session lock: {}", e))?;
+        Self::prune_expired_tombstones(&mut pending);
         if let Some(state) = pending.get(id) {
             if state.cancelled {
                 pending.remove(id);
@@ -289,10 +302,17 @@ impl SshState {
             .pending_connections
             .lock()
             .map_err(|e| format!("Failed to acquire pending-session lock: {}", e))?;
+        Self::prune_expired_tombstones(&mut pending);
         if let Some(state) = pending.get_mut(id) {
             state.cancelled = true;
         } else {
-            pending.insert(id.to_string(), PendingConnectionState { cancelled: true });
+            pending.insert(
+                id.to_string(),
+                PendingConnectionState {
+                    cancelled: true,
+                    tombstone_at: Some(Instant::now()),
+                },
+            );
         }
         Ok(true)
     }
@@ -316,6 +336,52 @@ impl SshState {
 
 /// Connect and authenticate SSH session. Use password and/or key (key_path or private_key PEM).
 /// When enable_agent_forwarding is true, requests auth-agent@openssh.com forwarding on the session channel.
+/// Drains valid UTF-8 (and any genuinely invalid bytes) from `buf`, leaving an
+/// incomplete trailing multi-byte UTF-8 sequence in `buf` for the next chunk unless
+/// `flush_all` is true (EOF).
+fn drain_utf8_chunk(buf: &mut Vec<u8>, flush_all: bool) -> String {
+    if flush_all {
+        let s = String::from_utf8_lossy(buf).into_owned();
+        buf.clear();
+        return s;
+    }
+
+    let mut out = String::new();
+    let mut consumed = 0;
+    while consumed < buf.len() {
+        match std::str::from_utf8(&buf[consumed..]) {
+            Ok(valid) => {
+                out.push_str(valid);
+                consumed = buf.len();
+            }
+            Err(err) => {
+                let valid_len = err.valid_up_to();
+                if valid_len > 0 {
+                    // SAFETY: `from_utf8` guarantees `consumed..consumed + valid_len` is valid UTF-8.
+                    if let Ok(valid) = std::str::from_utf8(&buf[consumed..consumed + valid_len]) {
+                        out.push_str(valid);
+                    }
+                    consumed += valid_len;
+                }
+                match err.error_len() {
+                    Some(invalid_len) => {
+                        out.push('\u{FFFD}');
+                        consumed += invalid_len;
+                    }
+                    None => {
+                        // Incomplete multi-byte sequence at the end of `buf`: keep it for the next chunk.
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if consumed > 0 {
+        buf.drain(..consumed);
+    }
+    out
+}
+
 pub async fn connect_ssh(
     state: tauri::State<'_, SshState>,
     app_handle: AppHandle,
@@ -478,15 +544,18 @@ pub async fn connect_ssh(
                             let should_flush_size = buf.len() >= 4096;
                             let should_flush_line = data.contains(&b'\r') || data.contains(&b'\n');
                             if should_flush_size || should_flush_line {
-                                let s = String::from_utf8_lossy(&buf).to_string();
-                                let _ = app_handle_for_batcher.emit(&event_name, s);
-                                buf.clear();
+                                let s = drain_utf8_chunk(&mut buf, false);
+                                if !s.is_empty() {
+                                    let _ = app_handle_for_batcher.emit(&event_name, s);
+                                }
                             }
                         }
                         None => {
                             if !buf.is_empty() {
-                                let s = String::from_utf8_lossy(&buf).to_string();
-                                let _ = app_handle_for_batcher.emit(&event_name, s);
+                                let s = drain_utf8_chunk(&mut buf, true);
+                                if !s.is_empty() {
+                                    let _ = app_handle_for_batcher.emit(&event_name, s);
+                                }
                             }
                             break;
                         }
@@ -495,9 +564,10 @@ pub async fn connect_ssh(
 
                 _ = flush_interval.tick() => {
                     if !buf.is_empty() {
-                        let s = String::from_utf8_lossy(&buf).to_string();
-                        let _ = app_handle_for_batcher.emit(&event_name, s);
-                        buf.clear();
+                        let s = drain_utf8_chunk(&mut buf, false);
+                        if !s.is_empty() {
+                            let _ = app_handle_for_batcher.emit(&event_name, s);
+                        }
                     }
                 }
             }
@@ -506,7 +576,6 @@ pub async fn connect_ssh(
 
     let conn = SshConnection {
         disconnect_tx,
-        bytes_received: bytes_received.clone(),
         last_activity: Arc::new(Mutex::new(Instant::now())),
         stats_cancel_tx,
         write_tx,
@@ -816,5 +885,27 @@ mod host_key_approval_tests {
             "Session connection was cancelled"
         );
         state.begin_pending_connection("session-2").unwrap();
+    }
+
+    #[test]
+    fn drain_utf8_chunk_preserves_split_multibyte_characters() {
+        // "héllo 🚀" split right through the 4-byte emoji
+        let full = "héllo 🚀".as_bytes();
+        let split_at = full.len() - 2; // leaves first 2 bytes of 🚀 in chunk 1
+        let mut buf = full[..split_at].to_vec();
+
+        let first = super::drain_utf8_chunk(&mut buf, false);
+        assert_eq!(first, "héllo ");
+        assert_eq!(buf, &full[split_at - 2..split_at]);
+
+        buf.extend_from_slice(&full[split_at..]);
+        let second = super::drain_utf8_chunk(&mut buf, false);
+        assert_eq!(second, "🚀");
+        assert!(buf.is_empty());
+
+        // On EOF (flush_all = true), a trailing incomplete sequence becomes U+FFFD.
+        let mut eof_buf = vec![0xF0, 0x9F];
+        assert_eq!(super::drain_utf8_chunk(&mut eof_buf, true), "\u{FFFD}");
+        assert!(eof_buf.is_empty());
     }
 }

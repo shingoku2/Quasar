@@ -289,6 +289,7 @@ describe('DashboardView handlers', () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => (cmd === 'get_discovered_hosts' ? [persisted] : undefined));
     render(<DashboardView onNavigate={onNavigate} />);
     await waitFor(() => expect(screen.getByTestId('topology')).toHaveTextContent('10.0.0.5'));
+    act(() => { topologyProps?.onHostClick(host({ ip: '10.0.0.5' })); });
     await act(async () => { await detailProps?.onDelete('10.0.0.5'); });
     expect(invoke).toHaveBeenCalledWith('delete_discovered_host', { ip: '10.0.0.5' });
     expect(screen.getByTestId('topology')).not.toHaveTextContent('10.0.0.5');
@@ -303,6 +304,7 @@ describe('DashboardView handlers', () => {
     });
     render(<DashboardView onNavigate={onNavigate} />);
     await waitFor(() => expect(screen.getByTestId('topology')).toHaveTextContent('10.0.0.5'));
+    act(() => { topologyProps?.onHostClick(host({ ip: '10.0.0.5' })); });
     await act(async () => { await detailProps?.onDelete('10.0.0.5'); });
     expect(alertSpy).toHaveBeenCalledWith('Failed to delete host');
     expect(screen.getByTestId('topology')).toHaveTextContent('10.0.0.5');

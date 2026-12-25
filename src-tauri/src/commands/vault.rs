@@ -99,7 +99,7 @@ pub(crate) async fn add_credential(
     let access = vault_state
         .credential_access()
         .await
-        .map_err(|e| sanitize_error(e, "vault"))?;
+        .map_err(errors::user_facing_vault_error)?;
     credential_manager
         .add_credential(
             access.key(),
@@ -126,7 +126,7 @@ pub(crate) async fn get_credential(
     let access = vault_state
         .credential_access()
         .await
-        .map_err(|e| sanitize_error(e, "vault"))?;
+        .map_err(errors::user_facing_vault_error)?;
     credential_manager
         .get_credential(access.key(), &credential_id)
         .map(vault::CredentialFrontendView::from)
@@ -212,12 +212,25 @@ pub(crate) async fn update_credential(
     if let Some(ref u) = username {
         validate_username(u)?;
     }
+    if let Some(ref h) = host {
+        let trimmed = h.trim();
+        if !trimmed.is_empty() && validate_ip(trimmed).is_err() && validate_hostname(trimmed).is_err() {
+            return Err("Invalid host format".to_string());
+        }
+    }
+    if let Some(p) = port {
+        validate_port(p)?;
+    }
     let stored = credential_manager
         .list_credentials()
         .map_err(|e| sanitize_error(e, "credential"))?
         .into_iter()
         .find(|c| c.id == credential_id)
         .ok_or_else(|| "Credential not found".to_string())?;
+    // Don't prompt for confirmation when the vault is locked and the write will fail anyway.
+    if vault_state.is_locked().await {
+        return Err("Vault is locked".to_string());
+    }
     if native_confirm::host_change_needs_confirm(stored.host.as_deref(), host.as_deref()) {
         // Moving or clearing a host binding widens where the secret can be sent (IPC-003).
         let to = host.as_deref().map(str::trim).filter(|h| !h.is_empty());
@@ -240,7 +253,7 @@ pub(crate) async fn update_credential(
     let access = vault_state
         .credential_access()
         .await
-        .map_err(|e| sanitize_error(e, "vault"))?;
+        .map_err(errors::user_facing_vault_error)?;
     credential_manager
         .update_credential(
             access.key(),
@@ -265,7 +278,10 @@ pub(crate) async fn delete_credential(
     credential_manager: State<'_, vault::CredentialManager>,
     credential_id: String,
 ) -> Result<(), String> {
-    let _gate = vault_state.credential_gate().await;
+    let _access = vault_state
+        .credential_access()
+        .await
+        .map_err(errors::user_facing_vault_error)?;
     credential_manager
         .delete_credential(&credential_id)
         .map_err(|e| sanitize_error(e, "credential"))
