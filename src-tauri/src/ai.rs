@@ -38,7 +38,12 @@ pub async fn chat_request(
         .await
         .map_err(|e| e.to_string())?;
 
-    forward_chat_stream(stream.map(|r| r.map(|res| (res.message.content, res.done))), |payload| {
+    let chunks = stream.map(|response| {
+        response
+            .map(|chunk| (chunk.message.content, chunk.done))
+            .map_err(|_| ())
+    });
+    forward_chat_stream(chunks, |payload| {
         let _ = app.emit("ai-chat-response", payload);
     })
     .await
