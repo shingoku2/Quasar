@@ -33,16 +33,16 @@ const DataSettings: React.FC = () => {
   }, [loadInfo]);
 
   const handleExport = async () => {
-    // The backend opens the dialog and only accepts paths chosen there (IPC-001).
-    const path = await invoke<string | null>('pick_save_location', {
-      defaultName: `quasar-backup-${new Date().toISOString().slice(0, 10)}.db`,
-      extensions: ['db'],
-    });
-    if (!path) return;
-    setExporting(true);
     setError('');
     setSuccess('');
     try {
+      // The backend opens the dialog and only accepts paths chosen there (IPC-001).
+      const path = await invoke<string | null>('pick_save_location', {
+        defaultName: `quasar-backup-${new Date().toISOString().slice(0, 10)}.db`,
+        extensions: ['db'],
+      });
+      if (!path) return;
+      setExporting(true);
       await invoke('export_database', { destPath: path });
       setSuccess('Database exported successfully.');
       setTimeout(() => setSuccess(''), 3000);
@@ -55,15 +55,15 @@ const DataSettings: React.FC = () => {
   };
 
   const handleImport = async () => {
-    const path = await invoke<string | null>('pick_local_file', {
-      title: 'Choose a Quasar backup to import',
-      extensions: ['db'],
-    });
-    if (!path) return;
-    setImporting(true);
     setError('');
     setSuccess('');
     try {
+      const path = await invoke<string | null>('pick_local_file', {
+        title: 'Choose a Quasar backup to import',
+        extensions: ['db'],
+      });
+      if (!path) return;
+      setImporting(true);
       await invoke('import_database', { sourcePath: path });
       setSuccess('Database imported. The vault is locked: unlock it with the imported vault\'s master password, then restart the app.');
       setTimeout(() => setSuccess(''), 5000);

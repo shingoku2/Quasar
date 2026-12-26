@@ -121,14 +121,19 @@ impl SshKeyManager {
         let existing = {
             let conn = self.conn.lock().map_err(|e| format!("Lock error: {}", e))?;
 
-            // Check if we have a known key for this host
-            conn.query_row(
-                "SELECT id, host, port, key_type, fingerprint, public_key,
-                        first_seen_at, last_seen_at, trust_status
-                 FROM ssh_known_hosts
-                 WHERE host = ?1 COLLATE NOCASE AND port = ?2",
-                params![host, port],
-                |row| {
+            // Fetch every case-insensitive match for (host, port): the table's
+            // UNIQUE(host, port) is case-sensitive, so a Rejected row under a
+            // different casing must never be masked by a Trusted row.
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, host, port, key_type, fingerprint, public_key,
+                            first_seen_at, last_seen_at, trust_status
+                     FROM ssh_known_hosts
+                     WHERE host = ?1 COLLATE NOCASE AND port = ?2",
+                )
+                .map_err(|e| format!("Failed to look up known host key: {}", e))?;
+            let rows = stmt
+                .query_map(params![host, port], |row| {
                     Ok(SshHostKey {
                         id: row.get(0)?,
                         host: row.get(1)?,
@@ -140,12 +145,25 @@ impl SshKeyManager {
                         last_seen_at: row.get(7)?,
                         trust_status: TrustStatus::from_string(&row.get::<_, String>(8)?),
                     })
-                },
-            )
-            .optional()
-            // A lookup error must fail closed. It used to read as "no known key", so a DB
-            // problem showed a first-use prompt and could hide a changed key (RUST-013).
-            .map_err(|e| format!("Failed to look up known host key: {}", e))?
+                })
+                .map_err(|e| format!("Failed to look up known host key: {}", e))?
+                .collect::<Result<Vec<_>, _>>()
+                // A lookup error must fail closed. It used to read as "no known key", so a DB
+                // problem showed a first-use prompt and could hide a changed key (RUST-013).
+                .map_err(|e| format!("Failed to look up known host key: {}", e))?;
+
+            rows.iter()
+                .find(|k| matches!(k.trust_status, TrustStatus::Rejected))
+                .or_else(|| {
+                    rows.iter()
+                        .find(|k| matches!(k.trust_status, TrustStatus::Trusted) && k.fingerprint != fingerprint)
+                })
+                .or_else(|| {
+                    rows.iter()
+                        .find(|k| matches!(k.trust_status, TrustStatus::Trusted) && k.fingerprint == fingerprint)
+                })
+                .or_else(|| rows.first())
+                .cloned()
         }; // MutexGuard dropped here
 
         // The same host (any letter case) with a different trusted key on another port. A
@@ -281,6 +299,8 @@ impl SshKeyManager {
                     params![host, port],
                     |_| Ok(true),
                 )
+                .optional()
+                .map_err(|e| format!("Failed to check existing host key: {}", e))?
                 .unwrap_or(false);
 
             if exists {
@@ -451,7 +471,10 @@ mod tests {
             .unwrap()
             .as_nanos();
         let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let db_path = format!("test_ssh_keys_{}_{}.db", timestamp, seq);
+        let db_path = std::env::temp_dir()
+            .join(format!("test_ssh_keys_{}_{}.db", timestamp, seq))
+            .to_string_lossy()
+            .into_owned();
 
         let conn = Connection::open(&db_path).unwrap();
         // Create only the ssh_known_hosts table needed for these tests
@@ -682,6 +705,39 @@ mod tests {
 
         assert!(!result.allowed);
         assert!(matches!(result.status, TrustStatus::Changed));
+        cleanup_test_db(&db_path);
+    }
+
+    #[tokio::test]
+    async fn test_mixed_case_rejected_row_is_not_masked_by_trusted_row() {
+        let (manager, db_path) = create_test_manager().await;
+        // Insert both "db1" (trusted) and "DB1" (rejected) directly, matching what the
+        // case-sensitive UNIQUE(host, port) constraint permits.
+        {
+            let conn = manager.conn.lock().unwrap();
+            let now = chrono::Utc::now().timestamp();
+            conn.execute(
+                "INSERT INTO ssh_known_hosts
+                 (id, host, port, key_type, fingerprint, public_key, first_seen_at, last_seen_at, trust_status)
+                 VALUES ('id-trusted', 'db1', 22, 'ssh-ed25519', 'SHA256:good', X'010203', ?1, ?1, 'trusted')",
+                params![now],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO ssh_known_hosts
+                 (id, host, port, key_type, fingerprint, public_key, first_seen_at, last_seen_at, trust_status)
+                 VALUES ('id-rejected', 'DB1', 22, 'ssh-ed25519', 'SHA256:good', X'010203', ?1, ?1, 'rejected')",
+                params![now],
+            )
+            .unwrap();
+        }
+
+        let result = manager
+            .verify_host_key_by_fingerprint("db1", 22, "SHA256:good", "ssh-ed25519")
+            .await
+            .unwrap();
+        assert!(!result.allowed);
+        assert!(matches!(result.status, TrustStatus::Rejected));
         cleanup_test_db(&db_path);
     }
 }

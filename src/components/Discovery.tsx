@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
@@ -25,12 +25,10 @@ const Discovery: React.FC<DiscoveryProps> = ({ onAddHost }) => {
   const [mdnsHosts, setMdnsHosts] = useState<DiscoveredHost[]>([]);
   const [scanHosts, setScanHosts] = useState<DiscoveredHost[]>([]);
   const [scanning, setScanning] = useState(false);
-  const cancelledRef = useRef(false);
-  const unlistenRef = useRef<{ mdns?: () => void; scanComplete?: () => void }>({});
-
   useEffect(() => {
-    cancelledRef.current = false;
-    unlistenRef.current = {};
+    let cancelled = false;
+    let unlistenMdns: (() => void) | undefined;
+    let unlistenScanComplete: (() => void) | undefined;
 
     const mergeHosts = (hosts: DiscoveredHost[]) => {
       const deduped = new Map<string, DiscoveredHost>();
@@ -43,6 +41,7 @@ const Discovery: React.FC<DiscoveryProps> = ({ onAddHost }) => {
     const refreshScanHosts = async () => {
       try {
         const discovered = await invoke<TrackedDiscoveredHost[] | undefined>('get_discovered_hosts', { limit: 100 });
+        if (cancelled) return;
         const safeDiscovered = Array.isArray(discovered) ? discovered : [];
         const mapped = safeDiscovered.map<DiscoveredHost>((host) => {
           const fallbackPort = host.services[0]?.port ?? 22;
@@ -62,44 +61,45 @@ const Discovery: React.FC<DiscoveryProps> = ({ onAddHost }) => {
 
     const startScan = async () => {
       await refreshScanHosts();
-      if (cancelledRef.current) return;
+      if (cancelled) return;
 
       setScanning(true);
       await invoke('start_discovery');
-      if (cancelledRef.current) return;
+      if (cancelled) return;
 
-      const unlistenMdns = await listen<DiscoveredHost>('host-discovered', (event) => {
+      const mdnsFn = await listen<DiscoveredHost>('host-discovered', (event) => {
         setMdnsHosts(prev => {
           if (prev.some(h => h.address === event.payload.address)) return prev;
           return mergeHosts([...prev, event.payload]);
         });
       });
-      if (cancelledRef.current) {
-        unlistenMdns();
+      if (cancelled) {
+        mdnsFn();
         return;
       }
-      unlistenRef.current.mdns = unlistenMdns;
+      unlistenMdns = mdnsFn;
 
-      const unlistenScanComplete = await listen('scan_complete', async () => {
+      const scanFn = await listen('scan_complete', async () => {
         await refreshScanHosts();
       });
-      if (cancelledRef.current) {
-        unlistenScanComplete();
+      if (cancelled) {
+        scanFn();
         return;
       }
-      unlistenRef.current.scanComplete = unlistenScanComplete;
+      unlistenScanComplete = scanFn;
     };
 
     startScan().catch((error) => {
-      setScanning(false);
+      if (!cancelled) {
+        setScanning(false);
+      }
       console.warn('Failed to start LAN discovery:', error);
     });
 
     return () => {
-      cancelledRef.current = true;
-      unlistenRef.current.mdns?.();
-      unlistenRef.current.scanComplete?.();
-      unlistenRef.current = {};
+      cancelled = true;
+      unlistenMdns?.();
+      unlistenScanComplete?.();
       setScanning(false);
     };
   }, []);

@@ -119,15 +119,6 @@ pub fn validate_credential_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Validates password strength (min 8 chars for regular passwords)
-#[allow(dead_code)]
-pub fn validate_password(password: &str) -> Result<(), String> {
-    if password.len() < 8 {
-        return Err("Password must be at least 8 characters".to_string());
-    }
-
-    Ok(())
-}
 
 /// Validates master password strength (min 12 chars, already enforced in vault)
 pub fn validate_master_password(password: &str) -> Result<(), String> {
@@ -230,12 +221,6 @@ mod tests {
         assert!(validate_credential_name(&"a".repeat(101)).is_err());
     }
 
-    #[test]
-    fn test_validate_password() {
-        assert!(validate_password("password123").is_ok());
-        assert!(validate_password("12345678").is_ok());
-        assert!(validate_password("short").is_err());
-    }
 
     #[test]
     fn test_validate_master_password() {

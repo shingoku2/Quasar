@@ -127,4 +127,14 @@ describe('HostDetailDialog', () => {
       Object.assign(navigator, { clipboard: originalClipboard });
     }
   });
+
+  it('displays 0ms latency and closes on Escape key', () => {
+    const onClose = vi.fn();
+    render(<HostDetailDialog host={{ ...mockHost, latency_ms: 0 }} onClose={onClose} />);
+    expect(screen.getByText('0ms')).toBeInTheDocument();
+    expect(screen.getByText('(0ms latency)')).toBeInTheDocument();
+
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
 });

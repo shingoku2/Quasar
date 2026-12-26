@@ -2,18 +2,17 @@
 
 Notable changes, newest first. The detailed record for September 2026 is `AUDIT.md` (findings, fix order, commits) and the git history. The long-form notes from before that are in git history under `AGENTS.md` (up to commit `c36207d`).
 
-## 2026-12-25: Dependency audits and build workflow
+## 2026-12-25: Audit PR follow-up
 
-- Updated the npm lockfile for the Vite, `es-toolkit`, and `parse5` advisories and patched Tao for RUSTSEC-2026-0717. The Tauri build and release action is now 1.0.1.
+- SSH tab cancellation now covers attempts waiting for vault credentials. SFTP downloads preserve the permissions of an existing destination and abort if those permissions cannot be applied.
 - Removed the Qodana workflow, Rust scanner configuration, and generated SARIF report.
 
-## 2026-12-18: Weekly security audit passing again
+## 2026-12-24: Full codebase audit fixes, dead code cleanup, and dependency updates
 
-- The weekly `audit.yml` run had failed on master since October 12, and CI's `cargo audit` step since December 3: 13 RustSec advisories, every one with a fix. Updated `russh` 0.64.1 to 0.65.4 (RUSTSEC-2026-0495, plus upstream's GHSA-736f-c93q-9fwx and GHSA-9264-jvgf-6w2f fixes), `rusqlite` 0.40 to 0.41.1 with `rusqlite_migration` 2.7.0 (bundled `libsqlite3-sys` 0.39.1, RUSTSEC-2026-0459), and in the lockfile `tokio` 1.54.2, `serde_json` 1.0.157, `url` 2.5.9, `cookie` 0.18.4, `ecdsa` 0.17.1, `p521` 0.14.1, `crypto-bigint` 0.7.12, `ctutils` 0.4.9 and `curve25519-dalek` 5.1.0. All stay within the 1.95 MSRV.
-- russh 0.65 resolves `rsa` 0.10.0, which fixes RUSTSEC-2023-0071 (Marvin Attack), so that long-standing ignore is gone from `.cargo/audit.toml`, `deny.toml` and `SECURITY.md`. No advisory is ignored by `cargo audit` now.
-- `cargo deny` also failed: updated yanked `serde`/`serde_core`/`serde_derive` (1.0.230), `async-executor` (1.14.1) and `pin-project-lite` (0.2.19), and `rustix` to 1.1.6 (RUSTSEC-2026-0486, unsound). `chrono` is now flagged unmaintained (RUSTSEC-2026-0543) with no fixed release; `deny.toml` ignores it with the rationale in `SECURITY.md`.
-- russh 0.65 passes `PublicKeyOffer` / `VerifiedPublicKey` to the server auth callbacks; only the test SSH server (`ssh_test_server.rs`) implements them.
-- The npm side of the audit (critical Vite dev-server advisory GHSA-p4f5-76q4-ffq7 in 8.3.0–8.3.6) is fixed by Dependabot's npm group PR #117 (Vite 8.4.0), not here.
+- **Vault & security**: `delete_credential` now requires an unlocked vault (`credential_access()`); `update_credential` validates `host` and `port` and trims whitespace-only hosts to `NULL`; `sftp_list_directory` validates `remote_path`; `start_ssh_tunnel` validates the resolved SSH username; `get_credential_conn` propagates SQLite column-type errors on key/passphrase columns (Invariant 7); `verify_host_key_by_fingerprint` checks all `COLLATE NOCASE` rows and prioritizes `Rejected` and mismatched `Trusted` rows; `native_confirm::confirm` holds `DialogGuard` inside `spawn_blocking` so the gate stays held while the OS dialog is open and releases on panic; `export_database` opens via `db::open_connection` and restricts permissions before writing; internal DB/OS errors are sanitized while preserving user-facing vault and alert-rule validation messages.
+- **Database, SSH, SFTP & monitoring**: fixed SQLite `OFFSET` without `LIMIT` in `get_audit_logs`; wrapped multi-step DB writes in transactions; `probe_host` passes `host.address` (not a resolved IP) to `check_ssh_health`; `health::check_ping` resolves hostnames and tries all returned IPs; interactive SSH output preserves split multi-byte UTF-8 sequences (`drain_utf8_chunk`) and bounds cancellation tombstones; SSH tunnel channel opens are bounded and timed with token-guarded cleanup; SFTP downloads use a Drop-guarded sibling temp file, read timeout, and atomic rename; `AlertEngine::remove_rule` clears stale cooldown/triggered state under the rules lock; `SchedulerState` guards `last_executed` with per-task generations; mDNS `ServiceDaemon` shuts down cleanly.
+- **Frontend**: conditionally mounts `HostDetailDialog` so `useModalDialog` attaches Escape/Tab/focus restore; memoizes `DashboardView` topology handlers; exits split view when closing a tab leaves fewer than two panes; fixes async `listen()`/unmount/StrictMode races across terminal, scanner, discovery, AI assistant, vault, and updater; catches file-picker and clipboard errors; refreshes Security/Dashboard views on `useOnViewShown` with request-generation guards; matches host-bound credentials case-insensitively; fixes `0ms` latency display; removes unused components (`PreflightDialog`, `DiscoveryWidget`, `NetworkMapWidget`, `vault/index.ts`) and dead Rust helpers.
+- **Dependencies & tests**: updated vulnerable npm and Rust lockfile dependencies to pass `npm audit` and `cargo audit`, moved Rust test DBs to `std::env::temp_dir()`, and added backend and frontend regression tests.
 
 ## 2026-10-21: Consolidated dependency security updates
 

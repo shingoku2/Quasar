@@ -26,6 +26,7 @@ export function useUpdater(autoCheck: boolean): UpdaterState {
   const [error, setError] = useState('');
   const pendingUpdateRef = useRef<UpdateCheckResult>(null);
   const cancelledRef = useRef(false);
+  const checkGenRef = useRef(0);
 
   const checkForUpdates = useCallback(async () => {
     // A prior available-but-uninstalled update holds a Rust-side resource
@@ -33,11 +34,12 @@ export function useUpdater(autoCheck: boolean): UpdaterState {
     pendingUpdateRef.current?.close();
     pendingUpdateRef.current = null;
 
+    const gen = ++checkGenRef.current;
     setStatus('checking');
     setError('');
     try {
       const update = await check();
-      if (cancelledRef.current) {
+      if (cancelledRef.current || checkGenRef.current !== gen) {
         update?.close();
         return;
       }
@@ -49,7 +51,7 @@ export function useUpdater(autoCheck: boolean): UpdaterState {
         setStatus('upToDate');
       }
     } catch (err) {
-      if (cancelledRef.current) return;
+      if (cancelledRef.current || checkGenRef.current !== gen) return;
       setError(getErrorMessage(err));
       setStatus('error');
     }
@@ -77,6 +79,7 @@ export function useUpdater(autoCheck: boolean): UpdaterState {
     }
     return () => {
       cancelledRef.current = true;
+      checkGenRef.current += 1;
       pendingUpdateRef.current?.close();
       pendingUpdateRef.current = null;
     };

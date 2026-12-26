@@ -34,10 +34,13 @@ impl HostTracker {
     }
 
     pub fn save_host(&self, scan_result: &ScanResult) -> Result<String, String> {
-        let conn = self.open_connection()?;
+        let mut conn = self.open_connection()?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("Failed to begin transaction: {}", e))?;
 
         // Check if host already exists
-        let existing: Result<(String, i64, i32), rusqlite::Error> = conn.query_row(
+        let existing: Result<(String, i64, i32), rusqlite::Error> = tx.query_row(
             "SELECT id, first_seen, scan_count FROM discovered_hosts WHERE ip = ?1",
             [&scan_result.ip],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
@@ -46,7 +49,7 @@ impl HostTracker {
         let host_id = match existing {
             Ok((id, _first_seen, scan_count)) => {
                 // Update existing host
-                conn.execute(
+                tx.execute(
                     "UPDATE discovered_hosts SET
                         hostname = ?1,
                         mac_address = ?2,
@@ -68,10 +71,10 @@ impl HostTracker {
                 .map_err(|e| format!("Failed to update host: {}", e))?;
                 id
             }
-            Err(_) => {
+            Err(rusqlite::Error::QueryReturnedNoRows) => {
                 // Insert new host
                 let id = Uuid::new_v4().to_string();
-                conn.execute(
+                tx.execute(
                     "INSERT INTO discovered_hosts (id, ip, hostname, mac_address, device_type, vendor, first_seen, last_seen, scan_count)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                     rusqlite::params![
@@ -88,12 +91,16 @@ impl HostTracker {
                 ).map_err(|e| format!("Failed to insert host: {}", e))?;
                 id
             }
+            Err(e) => return Err(format!("Failed to query host: {}", e)),
         };
 
         // Update services
         for service in &scan_result.services {
-            self.save_service(&conn, &host_id, service, scan_result.last_seen)?;
+            self.save_service(&tx, &host_id, service, scan_result.last_seen)?;
         }
+
+        tx.commit()
+            .map_err(|e| format!("Failed to commit host save: {}", e))?;
 
         Ok(host_id)
     }
@@ -120,7 +127,7 @@ impl HostTracker {
                     rusqlite::params![service.service, service.version, timestamp, id],
                 ).map_err(|e| format!("Failed to update service: {}", e))?;
             }
-            Err(_) => {
+            Err(rusqlite::Error::QueryReturnedNoRows) => {
                 // Insert new service
                 let id = Uuid::new_v4().to_string();
                 conn.execute(
@@ -138,6 +145,7 @@ impl HostTracker {
                     ],
                 ).map_err(|e| format!("Failed to insert service: {}", e))?;
             }
+            Err(e) => return Err(format!("Failed to query service: {}", e)),
         }
 
         Ok(())
@@ -273,7 +281,10 @@ mod tests {
             .unwrap()
             .as_nanos();
         let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let db_path = format!("test_host_tracker_{}_{}.db", timestamp, seq);
+        let db_path = std::env::temp_dir()
+            .join(format!("test_host_tracker_{}_{}.db", timestamp, seq))
+            .to_string_lossy()
+            .into_owned();
 
         let conn = Connection::open(&db_path).unwrap();
         conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();

@@ -53,10 +53,11 @@ pub async fn start_monitoring_task<R: tauri::Runtime>(
         warn!("[MONITORING] WARNING: Persistence disabled. Metrics and alerts will not be saved.");
     }
 
-    let mut save_counter = 0u32;
-    let mut cleanup_counter = 0u32;
-    let save_interval = 6; // Save every 30 seconds (6 * 5 seconds)
-    let cleanup_interval = 17280; // Cleanup daily (86400 / 5 seconds)
+    let tick_secs = interval_secs.max(1);
+    let mut save_counter = 0u64;
+    let mut cleanup_counter = 0u64;
+    let save_interval = (30 / tick_secs).max(1); // Save roughly every 30 seconds
+    let cleanup_interval = (86_400 / tick_secs).max(1); // Cleanup roughly daily
 
     loop {
         ticker.tick().await;
@@ -77,7 +78,7 @@ pub async fn start_monitoring_task<R: tauri::Runtime>(
         // Emit real-time metrics
         let _ = app_handle.emit("system-metrics", metrics.clone());
 
-        // Save metrics to database every 30 seconds (if store available)
+        // Save metrics to database every ~30 seconds (if store available)
         if let Some(ref store) = metrics_store {
             save_counter += 1;
             if save_counter >= save_interval {
@@ -86,11 +87,13 @@ pub async fn start_monitoring_task<R: tauri::Runtime>(
                     error!("[MONITORING] ERROR: Failed to save metrics: {}", e);
                 }
             }
+        }
 
-            // Run cleanup daily
-            cleanup_counter += 1;
-            if cleanup_counter >= cleanup_interval {
-                cleanup_counter = 0;
+        // Run daily cleanup (metrics if store is available, and audit log regardless)
+        cleanup_counter += 1;
+        if cleanup_counter >= cleanup_interval {
+            cleanup_counter = 0;
+            if let Some(ref store) = metrics_store {
                 match store.cleanup_old_metrics() {
                     Ok(deleted) => info!(
                         "[MONITORING] INFO: Cleaned up {} old metric records",
@@ -98,19 +101,19 @@ pub async fn start_monitoring_task<R: tauri::Runtime>(
                     ),
                     Err(e) => error!("[MONITORING] ERROR: Failed to cleanup metrics: {}", e),
                 }
+            }
 
-                // The audit log is otherwise unbounded; background credential
-                // reads add rows on every host poll.
-                if let Some(audit) = app_handle.try_state::<crate::vault::AuditLogManager>() {
-                    match audit.cleanup_old_entries(AUDIT_RETENTION_DAYS) {
-                        Ok(deleted) if deleted > 0 => info!(
-                            "[MONITORING] INFO: Pruned {} audit entries older than {} days",
-                            deleted, AUDIT_RETENTION_DAYS
-                        ),
-                        Ok(_) => {}
-                        Err(e) => {
-                            error!("[MONITORING] ERROR: Failed to prune audit log: {}", e)
-                        }
+            // The audit log is otherwise unbounded; background credential
+            // reads add rows on every host poll.
+            if let Some(audit) = app_handle.try_state::<crate::vault::AuditLogManager>() {
+                match audit.cleanup_old_entries(AUDIT_RETENTION_DAYS) {
+                    Ok(deleted) if deleted > 0 => info!(
+                        "[MONITORING] INFO: Pruned {} audit entries older than {} days",
+                        deleted, AUDIT_RETENTION_DAYS
+                    ),
+                    Ok(_) => {}
+                    Err(e) => {
+                        error!("[MONITORING] ERROR: Failed to prune audit log: {}", e)
                     }
                 }
             }
