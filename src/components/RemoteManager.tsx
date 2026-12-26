@@ -178,7 +178,10 @@ const RemoteManager: React.FC = () => {
   const handleTabClose = (id: string) => {
     const remaining = tabs.filter(tab => tab.id !== id);
     setSessions(prev => prev.filter(s => s.id !== id));
-    setSplitViewIds(prev => prev.filter(sid => sid !== id));
+    setSplitViewIds(prev => {
+      const next = prev.filter(sid => sid !== id);
+      return next.length < 2 ? [] : next;
+    });
     if (activeTabId === id) {
       setActiveTabId(remaining[remaining.length - 1].id);
     }

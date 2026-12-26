@@ -94,6 +94,7 @@ pub fn start_mdns_discovery(
             }
             thread::sleep(Duration::from_millis(100));
         }
+        let _ = mdns.shutdown();
     });
 }
 

@@ -6,6 +6,7 @@ use log::{error, info};
 use russh::client::Handle;
 use russh::Disconnect;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -31,45 +32,55 @@ pub struct TunnelInfo {
 
 #[derive(Clone)]
 pub struct TunnelState {
-    /// tunnel_id -> (cancel_tx to stop the tunnel task, info)
-    tunnels: Arc<Mutex<HashMap<String, (mpsc::Sender<()>, TunnelInfo)>>>,
+    /// tunnel_id -> (registration token, cancel_tx to stop the tunnel task, info)
+    tunnels: Arc<Mutex<HashMap<String, (u64, mpsc::Sender<()>, TunnelInfo)>>>,
+    next_token: Arc<AtomicU64>,
 }
 
 impl TunnelState {
     pub fn new() -> Self {
         Self {
             tunnels: Arc::new(Mutex::new(HashMap::new())),
+            next_token: Arc::new(AtomicU64::new(1)),
         }
     }
 
     pub fn list(&self) -> Vec<TunnelInfo> {
         let guard = self.tunnels.lock().unwrap_or_else(|e| e.into_inner());
-        guard.values().map(|(_, info)| info.clone()).collect()
+        guard.values().map(|(_, _, info)| info.clone()).collect()
     }
 
     fn in_use(&self, id: &str) -> bool {
         self.tunnels.lock().unwrap_or_else(|e| e.into_inner()).contains_key(id)
     }
 
-    /// Registers a tunnel under `id` unless the id is taken. Replacing an entry dropped the
-    /// old tunnel's cancel sender, which ended its loop, whose cleanup then removed the new
-    /// tunnel's entry by the same id (P7-4 review).
-    fn register(&self, id: &str, cancel_tx: mpsc::Sender<()>, info: TunnelInfo) -> Result<(), String> {
+    /// Registers a tunnel under `id` unless the id is taken, returning a unique token
+    /// so the task's cleanup only removes its own registration and never a newer tunnel
+    /// that reused `id` after `remove()`.
+    fn register(&self, id: &str, cancel_tx: mpsc::Sender<()>, info: TunnelInfo) -> Result<u64, String> {
         let mut guard = self.tunnels.lock().unwrap_or_else(|e| e.into_inner());
         if guard.contains_key(id) {
             return Err(format!("Tunnel id {} is already in use", id));
         }
-        guard.insert(id.to_string(), (cancel_tx, info));
-        Ok(())
+        let token = self.next_token.fetch_add(1, Ordering::Relaxed);
+        guard.insert(id.to_string(), (token, cancel_tx, info));
+        Ok(token)
     }
 
     pub fn remove(&self, id: &str) -> bool {
         let mut guard = self.tunnels.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((tx, _)) = guard.remove(id) {
+        if let Some((_, tx, _)) = guard.remove(id) {
             let _ = tx.try_send(());
             true
         } else {
             false
+        }
+    }
+
+    fn remove_if_token(&self, id: &str, token: u64) {
+        let mut guard = self.tunnels.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.get(id).map(|(t, _, _)| *t) == Some(token) {
+            guard.remove(id);
         }
     }
 }
@@ -92,11 +103,17 @@ const SESSION_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
 const KEEPALIVE_MAX: usize = 3;
 
+/// Maximum number of concurrent in-flight direct-tcpip channel opens per tunnel.
+const MAX_CONCURRENT_CHANNEL_OPENS: usize = 64;
+
+/// Maximum time to wait for a remote direct-tcpip channel open before shedding the connection.
+const CHANNEL_OPEN_TIMEOUT: Duration = Duration::from_secs(15);
+
 /// Run the tunnel loop: accept local connections and forward each via SSH direct-tcpip.
 /// Ends when the user stops the tunnel or the SSH session dies; either way the local
 /// port is released and the tunnel leaves the active list. It used to run forever on a
 /// dead session, still listed as active, failing every connection (audit RUST-008).
-async fn run_tunnel_loop<H: russh::client::Handler>(
+async fn run_tunnel_loop<H: russh::client::Handler + 'static>(
     tunnel_id: String,
     mut cancel_rx: mpsc::Receiver<()>,
     listener: TcpListener,
@@ -104,6 +121,8 @@ async fn run_tunnel_loop<H: russh::client::Handler>(
     remote_host: String,
     remote_port: u16,
 ) {
+    let handle = Arc::new(handle);
+    let open_slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_CHANNEL_OPENS));
     let mut session_check = tokio::time::interval(SESSION_CHECK_INTERVAL);
     loop {
         tokio::select! {
@@ -125,32 +144,46 @@ async fn run_tunnel_loop<H: russh::client::Handler>(
                         continue;
                     }
                 };
+                if handle.is_closed() {
+                    error!("Tunnel {} closed: SSH session ended", tunnel_id);
+                    break;
+                }
+                let Ok(permit) = Arc::clone(&open_slots).try_acquire_owned() else {
+                    error!("Tunnel {} too many concurrent channel opens; dropping connection", tunnel_id);
+                    continue;
+                };
                 let originator_addr = peer.ip().to_string();
                 let originator_port = peer.port() as u32;
+                let handle_clone = Arc::clone(&handle);
+                let remote_host_clone = remote_host.clone();
+                let tunnel_id_clone = tunnel_id.clone();
 
-                let channel = match handle
-                    .channel_open_direct_tcpip(
-                        remote_host.clone(),
-                        remote_port as u32,
-                        originator_addr,
-                        originator_port,
+                // Open the direct-tcpip channel in a bounded, timed spawned task so a slow or
+                // firewalled remote target never stalls the accept loop or exhausts resources.
+                tokio::spawn(async move {
+                    let channel = match tokio::time::timeout(
+                        CHANNEL_OPEN_TIMEOUT,
+                        handle_clone.channel_open_direct_tcpip(
+                            remote_host_clone,
+                            remote_port as u32,
+                            originator_addr,
+                            originator_port,
+                        ),
                     )
                     .await
-                {
-                    Ok(ch) => ch,
-                    Err(e) => {
-                        error!("Tunnel {} channel_open_direct_tcpip error: {}", tunnel_id, e);
-                        drop(stream);
-                        if handle.is_closed() {
-                            error!("Tunnel {} closed: SSH session ended", tunnel_id);
-                            break;
+                    {
+                        Ok(Ok(ch)) => ch,
+                        Ok(Err(e)) => {
+                            error!("Tunnel {} channel_open_direct_tcpip error: {}", tunnel_id_clone, e);
+                            return;
                         }
-                        continue;
-                    }
-                };
-
-                let ssh_stream = channel.into_stream();
-                tokio::spawn(async move {
+                        Err(_) => {
+                            error!("Tunnel {} channel_open_direct_tcpip timed out", tunnel_id_clone);
+                            return;
+                        }
+                    };
+                    drop(permit);
+                    let ssh_stream = channel.into_stream();
                     if let Err(e) = copy_bidirectional(stream, ssh_stream).await {
                         error!("Tunnel copy_bidirectional error: {}", e);
                     }
@@ -245,31 +278,46 @@ pub async fn start_tunnel(
         remote_port,
     };
 
-    if let Err(e) = tunnel_state.register(&tunnel_id, cancel_tx, info.clone()) {
-        let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
-        return Err(e);
-    }
+    let token = match tunnel_state.register(&tunnel_id, cancel_tx, info.clone()) {
+        Ok(token) => token,
+        Err(e) => {
+            let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
+            return Err(e);
+        }
+    };
 
     let state_for_cleanup = (*tunnel_state).clone();
-    tokio::spawn(async move {
+    spawn_tunnel_cleanup(
+        state_for_cleanup,
+        tunnel_id,
+        token,
         run_tunnel_loop(
-            tunnel_id.clone(),
+            info.id.clone(),
             cancel_rx,
             listener,
             handle,
             remote_host,
             remote_port,
-        )
-        .await;
-        // Remove from state when loop exits (e.g. connection dropped)
-        let mut guard = state_for_cleanup
-            .tunnels
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        guard.remove(&tunnel_id);
-    });
+        ),
+    );
 
     Ok(info)
+}
+
+fn spawn_tunnel_cleanup<F>(
+    state: TunnelState,
+    tunnel_id: String,
+    token: u64,
+    loop_fut: F,
+) -> tokio::task::JoinHandle<()>
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    tokio::spawn(async move {
+        loop_fut.await;
+        // Remove from state only if this registration is still the active one.
+        state.remove_if_token(&tunnel_id, token);
+    })
 }
 
 #[cfg(test)]
@@ -432,5 +480,44 @@ mod tests {
             .unwrap();
         // The listener was dropped with the loop, so the port can be bound again.
         assert!(TcpListener::bind(local).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn stale_token_cleanup_does_not_remove_reused_tunnel_id() {
+        let state = TunnelState::new();
+        let info = TunnelInfo {
+            id: "tun-1".to_string(),
+            ssh_host: "127.0.0.1".to_string(),
+            ssh_port: 22,
+            local_port: 8080,
+            remote_host: "127.0.0.1".to_string(),
+            remote_port: 80,
+        };
+        let (tx1, mut rx1) = mpsc::channel(1);
+        let token1 = state.register("tun-1", tx1, info.clone()).unwrap();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let old_task = spawn_tunnel_cleanup(state.clone(), "tun-1".to_string(), token1, async move {
+            let _ = rx1.recv().await;
+            let _ = release_rx.await;
+        });
+
+        // Remove the old tunnel and immediately reuse the same ID before old_task finishes cleanup.
+        assert!(state.remove("tun-1"));
+        let (tx2, mut rx2) = mpsc::channel(1);
+        let token2 = state.register("tun-1", tx2, info).unwrap();
+        assert_ne!(token1, token2);
+        let new_task = spawn_tunnel_cleanup(state.clone(), "tun-1".to_string(), token2, async move {
+            let _ = rx2.recv().await;
+        });
+
+        // Let old_task finish its cleanup; it must NOT remove the new tunnel.
+        let _ = release_tx.send(());
+        old_task.await.unwrap();
+        assert_eq!(state.list().len(), 1);
+
+        // Now stop the new tunnel; its cleanup removes it cleanly.
+        assert!(state.remove("tun-1"));
+        new_task.await.unwrap();
+        assert!(state.list().is_empty());
     }
 }

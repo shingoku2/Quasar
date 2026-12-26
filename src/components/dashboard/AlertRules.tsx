@@ -21,16 +21,6 @@ export interface AlertRule {
   cooldown_seconds: number;
 }
 
-interface SimpleAlertRule {
-  id: string;
-  metric: 'CpuUsage' | 'MemoryUsage' | 'DiskUsage';
-  operator: 'GreaterThan' | 'LessThan' | 'Equals' | 'GreaterThanOrEqual' | 'LessThanOrEqual';
-  threshold: number;
-  severity: 'Info' | 'Warning' | 'Critical';
-  enabled: boolean;
-  cooldown_seconds: number;
-}
-
 const OPERATOR_LABELS: Record<string, string> = {
   GreaterThan: '>',
   LessThan: '<',
@@ -46,10 +36,10 @@ const METRIC_LABELS: Record<string, string> = {
 };
 
 const AlertRules: React.FC = () => {
-  const [rules, setRules] = useState<SimpleAlertRule[]>([]);
+  const [rules, setRules] = useState<AlertRule[]>([]);
   const [isEditing, setIsEditing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [newRule, setNewRule] = useState<Partial<SimpleAlertRule>>({
+  const [newRule, setNewRule] = useState<Partial<AlertRule>>({
     metric: 'CpuUsage',
     operator: 'GreaterThan',
     threshold: 80,
@@ -65,32 +55,11 @@ const AlertRules: React.FC = () => {
   const loadRules = async () => {
     try {
       const backendRules = await invoke<AlertRule[]>('get_alert_rules');
-      const simpleRules = (Array.isArray(backendRules) ? backendRules : []).map(convertToSimpleRule);
-      setRules(simpleRules);
+      setRules(Array.isArray(backendRules) ? backendRules : []);
     } catch (err) {
       console.error('Failed to load alert rules:', err);
     }
   };
-
-  const convertToSimpleRule = (rule: AlertRule): SimpleAlertRule => ({
-    id: rule.id,
-    metric: rule.metric,
-    operator: rule.operator,
-    threshold: rule.threshold,
-    severity: rule.severity,
-    enabled: rule.enabled,
-    cooldown_seconds: rule.cooldown_seconds
-  });
-
-  const convertToBackendRule = (rule: SimpleAlertRule): AlertRule => ({
-    id: rule.id,
-    metric: rule.metric,
-    operator: rule.operator,
-    threshold: rule.threshold,
-    severity: rule.severity,
-    enabled: rule.enabled,
-    cooldown_seconds: rule.cooldown_seconds
-  });
 
   const toggleRule = async (id: string) => {
     const rule = rules.find(r => r.id === id);
@@ -104,7 +73,7 @@ const AlertRules: React.FC = () => {
       // add_alert_rule upserts by id (retain(id != new.id) then push) on the backend,
       // so a single call is an atomic replace. Doing remove-then-add here left a window
       // where the backend rule was deleted but the re-add hadn't succeeded yet.
-      await invoke('add_alert_rule', { rule: convertToBackendRule(updatedRule) });
+      await invoke('add_alert_rule', { rule: updatedRule });
     } catch (err) {
       console.error('Failed to toggle rule:', err);
       setError(getErrorMessage(err, 'Failed to update rule'));
@@ -127,7 +96,7 @@ const AlertRules: React.FC = () => {
   const addRule = async () => {
     if (newRule.threshold === undefined) return;
     
-    const rule: SimpleAlertRule = {
+    const rule: AlertRule = {
       id: Date.now().toString(),
       metric: newRule.metric as 'CpuUsage' | 'MemoryUsage' | 'DiskUsage',
       operator: newRule.operator as 'GreaterThan' | 'LessThan' | 'Equals' | 'GreaterThanOrEqual' | 'LessThanOrEqual',
@@ -141,7 +110,7 @@ const AlertRules: React.FC = () => {
     setError(null);
 
     try {
-      await invoke('add_alert_rule', { rule: convertToBackendRule(rule) });
+      await invoke('add_alert_rule', { rule });
     } catch (err) {
       console.error('Failed to add rule:', err);
       // The backend validates rules (threshold 0-100, cooldown up to a day); show why.
@@ -254,7 +223,7 @@ const AlertRules: React.FC = () => {
             <div className="grid grid-cols-4 gap-2 mb-3">
               <select
                 value={newRule.metric}
-                onChange={(e) => setNewRule(prev => ({ ...prev, metric: e.target.value as SimpleAlertRule['metric'] }))}
+                onChange={(e) => setNewRule(prev => ({ ...prev, metric: e.target.value as AlertRule['metric'] }))}
                 className="bg-zinc-900 border border-gray-800 rounded px-2 py-1 text-xs text-gray-300"
               >
                 <option value="CpuUsage">CPU</option>
@@ -264,7 +233,7 @@ const AlertRules: React.FC = () => {
               
               <select
                 value={newRule.operator}
-                onChange={(e) => setNewRule(prev => ({ ...prev, operator: e.target.value as SimpleAlertRule['operator'] }))}
+                onChange={(e) => setNewRule(prev => ({ ...prev, operator: e.target.value as AlertRule['operator'] }))}
                 className="bg-zinc-900 border border-gray-800 rounded px-2 py-1 text-xs text-gray-300"
               >
                 <option value="GreaterThan">&gt;</option>
@@ -286,7 +255,7 @@ const AlertRules: React.FC = () => {
               
               <select
                 value={newRule.severity}
-                onChange={(e) => setNewRule(prev => ({ ...prev, severity: e.target.value as SimpleAlertRule['severity'] }))}
+                onChange={(e) => setNewRule(prev => ({ ...prev, severity: e.target.value as AlertRule['severity'] }))}
                 className="bg-zinc-900 border border-gray-800 rounded px-2 py-1 text-xs text-gray-300"
               >
                 <option value="Info">Info</option>
