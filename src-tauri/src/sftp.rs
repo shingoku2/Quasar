@@ -63,11 +63,9 @@ async fn connect(
     port: u16,
 ) -> Result<client::Handle<SftpClient>, String> {
     let handler = SftpClient { app_handle, host: host.to_string(), port };
-    let config = client::Config {
-        keepalive_interval: Some(Duration::from_secs(15)),
-        keepalive_max: 3,
-        ..Default::default()
-    };
+    let mut config = client::Config::default();
+    config.keepalive_interval = Some(Duration::from_secs(15));
+    config.keepalive_max = 3;
     crate::ssh_connect::connect_with_diagnostics(
         Arc::new(config),
         host,
