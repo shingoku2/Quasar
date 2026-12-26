@@ -68,16 +68,25 @@ const NetworkScanner: React.FC<NetworkScannerProps> = ({
 
   // Listen for scan events
   useEffect(() => {
+    let cancelled = false;
     let unlistenProgress: UnlistenFn | null = null;
     let unlistenResult: UnlistenFn | null = null;
     let unlistenComplete: UnlistenFn | null = null;
     let unlistenError: UnlistenFn | null = null;
+
+    const cleanup = () => {
+      if (unlistenProgress) { unlistenProgress(); unlistenProgress = null; }
+      if (unlistenResult) { unlistenResult(); unlistenResult = null; }
+      if (unlistenComplete) { unlistenComplete(); unlistenComplete = null; }
+      if (unlistenError) { unlistenError(); unlistenError = null; }
+    };
 
     const setupListeners = async () => {
       try {
         unlistenProgress = await listen<ScanProgress>('scan_progress', (event) => {
           setProgress(event.payload);
         });
+        if (cancelled) { cleanup(); return; }
 
         unlistenResult = await listen<ScanResult>('scan_result', (event) => {
           const result = event.payload;
@@ -93,16 +102,19 @@ const NetworkScanner: React.FC<NetworkScannerProps> = ({
             onHostFound(result);
           }
         });
+        if (cancelled) { cleanup(); return; }
 
         unlistenComplete = await listen('scan_complete', () => {
           scanJustFinishedRef.current = true;
           setScanCompleted(true);
           setIsScanning(false);
         });
+        if (cancelled) { cleanup(); return; }
 
         unlistenError = await listen<string>('scan_error', (event) => {
           setError(event.payload);
         });
+        if (cancelled) { cleanup(); return; }
       } catch (error) {
         console.warn('Scan event listeners failed:', error);
       }
@@ -111,10 +123,8 @@ const NetworkScanner: React.FC<NetworkScannerProps> = ({
     setupListeners();
 
     return () => {
-      if (unlistenProgress) unlistenProgress();
-      if (unlistenResult) unlistenResult();
-      if (unlistenComplete) unlistenComplete();
-      if (unlistenError) unlistenError();
+      cancelled = true;
+      cleanup();
     };
   }, [onHostFound]);
 
@@ -223,7 +233,6 @@ const NetworkScanner: React.FC<NetworkScannerProps> = ({
             value={cidr}
             onChange={(e) => setCidr(e.target.value)}
             placeholder="192.168.1.0/24"
-            aria-describedby="cidr-hint"
             disabled={isScanning}
             className="flex-1 bg-bg-sidebar border border-gray-700 rounded-lg px-4 py-2 text-white text-sm focus:outline-none focus:border-accent disabled:opacity-50"
           />
@@ -342,7 +351,7 @@ const NetworkScanner: React.FC<NetworkScannerProps> = ({
                     </div>
                     <div className="flex items-center space-x-2 mt-1">
                       <span className="text-xs text-gray-500 capitalize">{host.device_type}</span>
-                      {host.latency_ms && (
+                      {host.latency_ms != null && (
                         <>
                           <span className="text-gray-700">•</span>
                           <span className="text-xs text-gray-500">{host.latency_ms}ms</span>

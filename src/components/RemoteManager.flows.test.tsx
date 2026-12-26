@@ -301,6 +301,23 @@ describe('RemoteManager connect flows', () => {
     expect(screen.getByTestId('tunnels').parentElement).toHaveClass('block');
   });
 
+  it('closing a tab in 2-pane split view exits split mode so other tabs remain selectable', async () => {
+    mockVault(false);
+    render(<RemoteManager />);
+    await act(async () => { hostListProps?.onConnect(sshHost); });
+    await act(async () => { selectorProps?.onSelect({ id: 'c1', name: 'k', username: 'u', credential_type: 'ssh' }); });
+    await act(async () => { hostListProps?.onSftp(sshHost); });
+    await act(async () => { selectorProps?.onSelect({ id: 'c2', name: 'p', username: 'u', credential_type: 'ssh' }); });
+
+    // Enter split view between SFTP (active) and SSH.
+    const [sshToggle] = screen.getAllByLabelText('Toggle Split View');
+    fireEvent.click(sshToggle);
+    // Close SSH tab; split view must exit so clicking Inventory shows Inventory.
+    fireEvent.click(screen.getByLabelText('Close SSH: web'));
+    fireEvent.click(screen.getByText('Inventory'));
+    expect(screen.getByTestId('host-list').closest('.hidden')).toBeNull();
+  });
+
   it('split view pairs the active tab with the toggled one and collapses below two', async () => {
     mockVault(false);
     render(<RemoteManager />);

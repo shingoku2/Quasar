@@ -124,6 +124,9 @@ impl AuditLogManager {
         if let Some(limit) = filter.limit {
             query.push_str(" LIMIT ?");
             params.push(Box::new(limit));
+        } else if filter.offset.is_some() {
+            // SQLite rejects OFFSET without a preceding LIMIT clause.
+            query.push_str(" LIMIT -1");
         }
 
         if let Some(offset) = filter.offset {
@@ -256,13 +259,16 @@ mod tests {
 
     #[test]
     fn test_cleanup_removes_only_entries_past_retention() {
-        let db_path = format!(
-            "test_audit_cleanup_{}.db",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        );
+        let db_path = std::env::temp_dir()
+            .join(format!(
+                "test_audit_cleanup_{}.db",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ))
+            .to_string_lossy()
+            .into_owned();
         let conn = audit_conn(&db_path);
 
         let now = chrono::Utc::now().timestamp();
@@ -488,6 +494,20 @@ mod tests {
         assert_eq!(page(2, 0), vec!["d", "c"]);
         assert_eq!(page(2, 2), vec!["b", "a"]);
         assert!(page(2, 4).is_empty());
+    }
+
+    #[test]
+    fn offset_without_limit_returns_remaining_rows() {
+        let db = seeded("offset_only");
+        let manager = db.manager();
+        let f = AuditLogFilter { limit: None, offset: Some(2), ..filter() };
+        let ids: Vec<_> = manager
+            .get_audit_logs(Some(f))
+            .unwrap()
+            .into_iter()
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(ids, vec!["b", "a"]);
     }
 
     #[test]

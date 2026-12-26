@@ -112,7 +112,7 @@ pub(crate) async fn get_remote_hosts_health(
 ) -> Result<Vec<RemoteHostMetric>, String> {
     use futures::stream::StreamExt;
 
-    let hosts = get_saved_hosts_from_db(&app)?;
+    let hosts = get_saved_hosts_from_db(&app).map_err(|e| sanitize_error(e, "hosts"))?;
     // Background poll: must not count as user activity, or the dashboard's 30 s poll keeps
     // the vault unlocked forever (RSEC-002). Skip the gate entirely when no host needs it.
     let access = if hosts.iter().any(|h| h.credential_id.is_some()) {

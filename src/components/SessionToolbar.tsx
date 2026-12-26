@@ -22,7 +22,7 @@ const SessionToolbar: React.FC<SessionToolbarProps> = ({
       <div className="flex items-center space-x-4">
         {/* Latency / Health */}
         <div className="flex items-center space-x-1.5 text-gray-400">
-          <Activity className={`h-3 w-3 ${latency && latency < 100 ? 'text-green-500' : 'text-yellow-500'}`} />
+          <Activity className={`h-3 w-3 ${latency !== undefined && latency < 100 ? 'text-green-500' : 'text-yellow-500'}`} />
           <span>Latency: <span className="text-gray-200">{latency !== undefined ? `${latency}ms` : '---'}</span></span>
         </div>
 

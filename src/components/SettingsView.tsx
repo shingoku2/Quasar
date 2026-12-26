@@ -85,9 +85,4 @@ const SettingsView: React.FC = () => {
   );
 };
 
-/**
- * Where alerts go. This panel used to offer desktop, email and sound toggles that nothing
- * read (FE-013); they were removed rather than left as switches that do nothing.
- */
-
 export default SettingsView;

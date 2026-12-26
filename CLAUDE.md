@@ -88,13 +88,13 @@ src-tauri/src/
   ssh_test_server.rs      cfg(test) in-process russh server for connect/auth/exec/pool/tunnel tests
 src-tauri/migrations/     001, 003–015 (no 002, on purpose)
 docs/                     ARCHITECTURE, SCHEMA, SECURITY_MODEL, CORE_WORKFLOWS, RELEASE_SIGNING, style/, archive/
-audit/, AUDIT.md          September 2026 audit (findings, plan, verification); audit/qodana.sarif.json and
-                          audit/RustRover Checks/ are raw IDE inspection exports (mostly false positives)
+audit/, AUDIT.md          September 2026 audit (findings, plan, verification); audit/RustRover Checks/
+                          contains raw IDE inspection exports (mostly false positives)
 ```
 
 ## Stack
 
-Tauri 2.12 (`tauri` crate and `@tauri-apps/*` move in lockstep: bump both sides of a plugin to the same minor together, or `tauri build` fails its version check. Dependabot groups each side but opens the cargo and npm PRs independently; when only one arrives, bump the other side on the same branch, with npm 12 so the lockfile doesn't churn). React 19, TypeScript 7, Vite 8, Tailwind 4, xterm.js 6, Recharts 3, vis-network 10, lucide-react. Rust 2021 on Tokio; rusqlite 0.41 (bundled) + rusqlite_migration 2.7; russh 0.65 / russh-sftp 3; aes-gcm 0.11, argon2 0.6, hkdf 0.13, sha2 0.11, subtle, zeroize 1.9, secrecy 0.10 (`SecretString`); sysinfo 0.39, cron 0.17, mdns-sd 0.21, surge-ping, dns-lookup 4, ollama-rs 0.3. Tests: Vitest 5, React Testing Library 16, jest-dom 7, jsdom.
+Tauri 2.12 (`tauri` crate and `@tauri-apps/*` move in lockstep: bump both sides of a plugin to the same minor together, or `tauri build` fails its version check. Dependabot groups each side but opens the cargo and npm PRs independently; when only one arrives, bump the other side on the same branch, with npm 12 so the lockfile doesn't churn). React 19, TypeScript 7, Vite 8, Tailwind 4, xterm.js 6, Recharts 3, vis-network 10, lucide-react. Rust 2021 on Tokio; rusqlite 0.40 (bundled) + rusqlite_migration; russh 0.64 / russh-sftp 3; aes-gcm 0.11, argon2 0.6, hkdf 0.13, sha2 0.11, subtle, zeroize 1.9, secrecy 0.10 (`SecretString`); sysinfo 0.39, cron 0.17, mdns-sd 0.21, surge-ping, dns-lookup 4, ollama-rs 0.3. Tests: Vitest 5, React Testing Library 16, jest-dom 7, jsdom.
 
 The updater is temporarily patched to upstream commit `ba98bfadc4c868c9a7e1a226c83af528e1f11b89` for ZIP 9 on Windows; Rust and npm stay on minor 2.14. Remove the patch and `deny.toml` Git source allowance once a patched release ships (see `SECURITY.md`).
 
@@ -152,7 +152,7 @@ Each rule has regression tests; don't weaken one without replacing its test. Rat
 
 ## CI
 
-`.github/workflows/ci.yml` (push/PR to `master`): actionlint; frontend (`tsc`, `npm run coverage`, `npm audit`); MSRV check; backend (clippy `--all-targets`, `cargo test`, `cargo audit`, `cargo deny`); build matrix. `release.yml` (`v*` semver tags; its gate runs the same checks as `ci.yml`, including the coverage floor and `cargo deny`) builds signed bundles as a **draft** release (publish it by hand; see `docs/RELEASE_SIGNING.md`). `audit.yml` runs audits weekly. `qodana_code_quality.yml` runs Qodana for Rust (EAP) against `src-tauri/` on PRs and pushes to `master` (its config is `src-tauri/qodana.yaml`), with a 45 min configuration timeout. Rules: actions pinned to a commit SHA with the version in a comment; read-only `GITHUB_TOKEN` by default; **never use the `secrets` context in a step `if:`** (map it to a job-level env; that bug made `release.yml` invalid for a month). Accepted advisories: `src-tauri/.cargo/audit.toml` and `deny.toml` `ignore` (keep them in sync), documented in `SECURITY.md`.
+`.github/workflows/ci.yml` (push/PR to `master`): actionlint; frontend (`tsc`, `npm run coverage`, `npm audit`); MSRV check; backend (clippy `--all-targets`, `cargo test`, `cargo audit`, `cargo deny`); build matrix. `release.yml` (`v*` semver tags; its gate runs the same checks as `ci.yml`, including the coverage floor and `cargo deny`) builds signed bundles as a **draft** release (publish it by hand; see `docs/RELEASE_SIGNING.md`). `audit.yml` runs audits weekly. Rules: actions pinned to a commit SHA with the version in a comment; read-only `GITHUB_TOKEN` by default; **never use the `secrets` context in a step `if:`** (map it to a job-level env; that bug made `release.yml` invalid for a month). Accepted advisories: `src-tauri/.cargo/audit.toml` and `deny.toml` `ignore` (keep them in sync), documented in `SECURITY.md`.
 
 ## Constraints
 
