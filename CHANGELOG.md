@@ -5,7 +5,6 @@ Notable changes, newest first. The detailed record for September 2026 is `AUDIT.
 ## 2026-12-25: Frontend dependency and audit updates in PR #128
 
 - Applied the grouped npm minor and patch updates. The lockfile retains the patched Vite, `es-toolkit`, and `parse5` releases from the audit fixes.
-- Removed the RSA advisory exception from the Cargo audit policies. The locked `rsa` 0.10.0 release addresses RUSTSEC-2023-0071.
 
 ## 2026-12-25: Audit PR follow-up
 
