@@ -52,3 +52,6 @@ audit/coverage-rs/
 # OS junk
 Thumbs.db
 desktop.ini
+
+# Amp orb portal registrations
+.amp/portals/*

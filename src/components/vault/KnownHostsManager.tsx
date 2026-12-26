@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Shield, Trash2, Search, AlertTriangle, CheckCircle, XCircle, HelpCircle } from 'lucide-react';
 import { getErrorMessage, isUserCancelled } from '../../lib/utils';
+import { useOnViewShown } from '../../hooks/useViewVisibility';
 
 /**
  * `SshHostKey` as the backend serializes it (vault/ssh_keys.rs). Timestamps are Unix
@@ -26,23 +27,27 @@ const KnownHostsManager: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
+  const requestIdRef = useRef(0);
 
-  const loadHosts = async () => {
+  const loadHosts = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
     setIsLoading(true);
     setError('');
     try {
       const knownHosts = await invoke<KnownHost[]>('get_known_ssh_hosts');
+      if (requestIdRef.current !== requestId) return;
       setHosts(knownHosts);
     } catch (err) {
+      if (requestIdRef.current !== requestId) return;
       setError(getErrorMessage(err, 'Failed to load known hosts'));
     } finally {
-      setIsLoading(false);
+      if (requestIdRef.current === requestId) {
+        setIsLoading(false);
+      }
     }
-  };
-
-  useEffect(() => {
-    loadHosts();
   }, []);
+
+  useOnViewShown(loadHosts);
 
   // The backend asks for confirmation in a native dialog (a webview prompt could be
   // bypassed by a compromised webview), so there's no confirm() here.

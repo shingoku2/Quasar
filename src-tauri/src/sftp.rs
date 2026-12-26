@@ -53,6 +53,9 @@ fn require_password_auth(password: &str) -> Result<(), String> {
 /// Progress callback for file transfer operations
 pub type ProgressCallback = Box<dyn Fn(u64, u64) + Send + Sync>;
 
+const SFTP_OPEN_TIMEOUT: Duration = Duration::from_secs(30);
+const SFTP_LIST_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Connects to `host`:`port`. Non-interactive: the host key must already be trusted.
 async fn connect(
     app_handle: AppHandle,
@@ -60,8 +63,13 @@ async fn connect(
     port: u16,
 ) -> Result<client::Handle<SftpClient>, String> {
     let handler = SftpClient { app_handle, host: host.to_string(), port };
+    let config = client::Config {
+        keepalive_interval: Some(Duration::from_secs(15)),
+        keepalive_max: 3,
+        ..Default::default()
+    };
     crate::ssh_connect::connect_with_diagnostics(
-        Arc::new(client::Config::default()),
+        Arc::new(config),
         host,
         port,
         handler,
@@ -76,24 +84,28 @@ async fn open_sftp(
     username: &str,
     password: &str,
 ) -> Result<SftpSession, String> {
-    let auth_res = session
-        .authenticate_password(username, password)
-        .await
-        .map_err(|e| format!("Authentication error: {}", e))?;
-    if !matches!(auth_res, client::AuthResult::Success) {
-        return Err("Authentication failed".to_string());
-    }
-    let channel = session
-        .channel_open_session()
-        .await
-        .map_err(|e| format!("Failed to open channel: {}", e))?;
-    channel
-        .request_subsystem(true, "sftp")
-        .await
-        .map_err(|e| format!("Failed to request SFTP subsystem: {}", e))?;
-    SftpSession::new(channel.into_stream())
-        .await
-        .map_err(|e| format!("Failed to create SFTP session: {}", e))
+    tokio::time::timeout(SFTP_OPEN_TIMEOUT, async {
+        let auth_res = session
+            .authenticate_password(username, password)
+            .await
+            .map_err(|e| format!("Authentication error: {}", e))?;
+        if !matches!(auth_res, client::AuthResult::Success) {
+            return Err("Authentication failed".to_string());
+        }
+        let channel = session
+            .channel_open_session()
+            .await
+            .map_err(|e| format!("Failed to open channel: {}", e))?;
+        channel
+            .request_subsystem(true, "sftp")
+            .await
+            .map_err(|e| format!("Failed to request SFTP subsystem: {}", e))?;
+        SftpSession::new(channel.into_stream())
+            .await
+            .map_err(|e| format!("Failed to create SFTP session: {}", e))
+    })
+    .await
+    .map_err(|_| "SFTP session setup timed out".to_string())?
 }
 
 /// Ends the SSH session, whatever the operation's result.
@@ -240,20 +252,51 @@ pub async fn download_file(
             canonical_parent.join(file_name)
         };
 
-        // Create local file
-        let mut local_file = fs::File::create(&resolved_local_path)
-            .await
-            .map_err(|e| format!("Failed to create local file: {}", e))?;
+        // Download into a sibling temp file and rename on success so an existing destination
+        // file is never truncated/deleted on failure, and a cancelled/timed-out future always
+        // removes its partial temp file via Drop.
+        struct TempFileGuard {
+            path: Option<std::path::PathBuf>,
+        }
+        impl Drop for TempFileGuard {
+            fn drop(&mut self) {
+                if let Some(ref p) = self.path {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
 
-        // Transfer data in chunks
+        let parent_dir = resolved_local_path
+            .parent()
+            .ok_or_else(|| "Invalid local path: missing parent directory".to_string())?;
+        let temp_name = format!(".quasar-download-{}.tmp", uuid::Uuid::new_v4());
+        let temp_path = parent_dir.join(temp_name);
+        let mut temp_guard = TempFileGuard {
+            path: Some(temp_path.clone()),
+        };
+
+        let mut open_opts = fs::OpenOptions::new();
+        open_opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            open_opts.mode(0o600);
+        }
+        let mut local_file = open_opts
+            .open(&temp_path)
+            .await
+            .map_err(|e| format!("Failed to create temporary download file: {}", e))?;
+
         let mut buffer = vec![0u8; 32768]; // 32KB chunks
         let mut bytes_transferred = 0u64;
 
         loop {
-            let bytes_read = remote_file
-                .read(&mut buffer)
-                .await
-                .map_err(|e| format!("Failed to read remote file: {}", e))?;
+            let bytes_read = tokio::time::timeout(
+                Duration::from_secs(60),
+                remote_file.read(&mut buffer),
+            )
+            .await
+            .map_err(|_| "Timed out reading remote file".to_string())?
+            .map_err(|e| format!("Failed to read remote file: {}", e))?;
 
             if bytes_read == 0 {
                 break;
@@ -266,17 +309,39 @@ pub async fn download_file(
 
             bytes_transferred += bytes_read as u64;
 
-            // Call progress callback if provided
             if let Some(ref callback) = progress_callback {
                 callback(bytes_transferred, file_size);
             }
         }
 
-        // Close files
+        match fs::metadata(&resolved_local_path).await {
+            Ok(metadata) => {
+                let permissions = metadata.permissions();
+                #[cfg(windows)]
+                if permissions.readonly() {
+                    return Err("Download destination is read-only".to_string());
+                }
+                local_file
+                    .set_permissions(permissions)
+                    .await
+                    .map_err(|e| format!("Failed to preserve download permissions: {}", e))?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!("Failed to read download destination metadata: {}", error));
+            }
+        }
+
         local_file
             .sync_all()
             .await
             .map_err(|e| format!("Failed to sync local file: {}", e))?;
+        drop(local_file);
+
+        fs::rename(&temp_path, &resolved_local_path)
+            .await
+            .map_err(|e| format!("Failed to finalize downloaded file: {}", e))?;
+        temp_guard.path = None;
 
         sftp.close()
             .await
@@ -309,9 +374,9 @@ pub async fn list_directory(
         let sftp = open_sftp(&mut session, username, password).await?;
 
         // Read directory - russh-sftp returns a Vec of entries
-        let entries = sftp
-            .read_dir(remote_path)
+        let entries = tokio::time::timeout(SFTP_LIST_TIMEOUT, sftp.read_dir(remote_path))
             .await
+            .map_err(|_| "Reading remote directory timed out".to_string())?
             .map_err(|e| format!("Failed to read directory: {}", e))?;
 
         let files: Vec<RemoteFile> = entries

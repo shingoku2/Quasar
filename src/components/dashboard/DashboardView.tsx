@@ -115,15 +115,15 @@ const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
     return () => window.removeEventListener('hostsUpdated', onHostsUpdated);
   }, [loadSavedHosts]);
 
-  const handleQuickConnect = async (host: SavedHost) => {
+  const handleQuickConnect = useCallback((host: SavedHost) => {
     onNavigate('remote');
     sessionStorage.setItem('quickConnectHost', JSON.stringify(host));
     window.dispatchEvent(new Event('quickConnectTriggered'));
-  };
+  }, [onNavigate]);
 
-  const handleHostClick = (host: ScanResult) => {
+  const handleHostClick = useCallback((host: ScanResult) => {
     setSelectedHost(host);
-  };
+  }, []);
 
   // Stable identity: NetworkScanner's listener-registration effect depends on
   // this callback. An inline arrow here would get a new identity every time a
@@ -145,7 +145,7 @@ const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
     setDiscoveredHosts(prev => carryKnownHostnames(prev, results));
   }, []);
 
-  const handleHostConnect = async (host: ScanResult) => {
+  const handleHostConnect = useCallback(async (host: ScanResult) => {
     // A saved host connects with its saved protocol, port and user. An offline scan result has
     // no open ports to guess them from, and RemoteManager refuses protocols it has no client for.
     // Discovered hosts can load (and be double-clicked) before saved hosts do, and a save
@@ -174,7 +174,7 @@ const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
     };
     setSelectedHost(null);
     handleQuickConnect(savedHost);
-  };
+  }, [loadSavedHosts, handleQuickConnect]);
 
   const handleHostSave = async (host: ScanResult) => {
     const { protocol, port } = guessConnection(host);
@@ -271,14 +271,16 @@ const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
         </div>
       </div>
 
-      {/* Host Detail Dialog */}
-      <HostDetailDialog
-        host={selectedHost}
-        onClose={() => setSelectedHost(null)}
-        onConnect={handleHostConnect}
-        onSave={handleHostSave}
-        onDelete={handleHostDelete}
-      />
+      {/* Host Detail Dialog (mounted only while open so useModalDialog attaches on open) */}
+      {selectedHost && (
+        <HostDetailDialog
+          host={selectedHost}
+          onClose={() => setSelectedHost(null)}
+          onConnect={handleHostConnect}
+          onSave={handleHostSave}
+          onDelete={handleHostDelete}
+        />
+      )}
 
       {hostToSave && (
         <AddHostDialog
