@@ -224,6 +224,7 @@ pub(crate) async fn sftp_list_directory(
     }
     validate_port(port)?;
     validate_username(&username)?;
+    validate_path(&remote_path)?;
     let (username, password) = resolve_sftp_auth(
         &vault_state,
         &credential_manager,

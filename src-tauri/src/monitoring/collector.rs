@@ -252,8 +252,8 @@ impl MetricsCollector {
         let mut read = 0u64;
         let mut write = 0u64;
         for disk in disks.list() {
-            read += disk.usage().read_bytes;
-            write += disk.usage().written_bytes;
+            read = read.saturating_add(disk.usage().read_bytes);
+            write = write.saturating_add(disk.usage().written_bytes);
         }
         (read, write)
     }
@@ -262,8 +262,8 @@ impl MetricsCollector {
         let mut rx = 0u64;
         let mut tx = 0u64;
         for data in networks.values() {
-            rx += data.total_received();
-            tx += data.total_transmitted();
+            rx = rx.saturating_add(data.total_received());
+            tx = tx.saturating_add(data.total_transmitted());
         }
         (rx, tx)
     }
@@ -274,10 +274,10 @@ impl MetricsCollector {
         let mut errors_rx = 0u64;
         let mut errors_tx = 0u64;
         for data in networks.values() {
-            packets_rx += data.total_packets_received();
-            packets_tx += data.total_packets_transmitted();
-            errors_rx += data.total_errors_on_received();
-            errors_tx += data.total_errors_on_transmitted();
+            packets_rx = packets_rx.saturating_add(data.total_packets_received());
+            packets_tx = packets_tx.saturating_add(data.total_packets_transmitted());
+            errors_rx = errors_rx.saturating_add(data.total_errors_on_received());
+            errors_tx = errors_tx.saturating_add(data.total_errors_on_transmitted());
         }
         (packets_rx, packets_tx, errors_rx, errors_tx)
     }

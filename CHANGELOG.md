@@ -2,6 +2,22 @@
 
 Notable changes, newest first. The detailed record for September 2026 is `AUDIT.md` (findings, fix order, commits) and the git history. The long-form notes from before that are in git history under `AGENTS.md` (up to commit `c36207d`).
 
+## 2026-12-26: Tauri 2.13
+
+- Updated the Rust and npm Tauri packages together. The published updater 2.14.1 includes the Windows ZIP 9 fix, so the temporary Git pin is gone. The Rust minimum remains 1.95.
+
+## 2026-12-25: Audit PR follow-up
+
+- SSH tab cancellation now covers attempts waiting for vault credentials. SFTP downloads preserve the permissions of an existing destination and abort if those permissions cannot be applied.
+- Removed the Qodana workflow, Rust scanner configuration, and generated SARIF report.
+
+## 2026-12-24: Full codebase audit fixes, dead code cleanup, and dependency updates
+
+- **Vault & security**: `delete_credential` now requires an unlocked vault (`credential_access()`); `update_credential` validates `host` and `port` and trims whitespace-only hosts to `NULL`; `sftp_list_directory` validates `remote_path`; `start_ssh_tunnel` validates the resolved SSH username; `get_credential_conn` propagates SQLite column-type errors on key/passphrase columns (Invariant 7); `verify_host_key_by_fingerprint` checks all `COLLATE NOCASE` rows and prioritizes `Rejected` and mismatched `Trusted` rows; `native_confirm::confirm` holds `DialogGuard` inside `spawn_blocking` so the gate stays held while the OS dialog is open and releases on panic; `export_database` opens via `db::open_connection` and restricts permissions before writing; internal DB/OS errors are sanitized while preserving user-facing vault and alert-rule validation messages.
+- **Database, SSH, SFTP & monitoring**: fixed SQLite `OFFSET` without `LIMIT` in `get_audit_logs`; wrapped multi-step DB writes in transactions; `probe_host` passes `host.address` (not a resolved IP) to `check_ssh_health`; `health::check_ping` resolves hostnames and tries all returned IPs; interactive SSH output preserves split multi-byte UTF-8 sequences (`drain_utf8_chunk`) and bounds cancellation tombstones; SSH tunnel channel opens are bounded and timed with token-guarded cleanup; SFTP downloads use a Drop-guarded sibling temp file, read timeout, and atomic rename; `AlertEngine::remove_rule` clears stale cooldown/triggered state under the rules lock; `SchedulerState` guards `last_executed` with per-task generations; mDNS `ServiceDaemon` shuts down cleanly.
+- **Frontend**: conditionally mounts `HostDetailDialog` so `useModalDialog` attaches Escape/Tab/focus restore; memoizes `DashboardView` topology handlers; exits split view when closing a tab leaves fewer than two panes; fixes async `listen()`/unmount/StrictMode races across terminal, scanner, discovery, AI assistant, vault, and updater; catches file-picker and clipboard errors; refreshes Security/Dashboard views on `useOnViewShown` with request-generation guards; matches host-bound credentials case-insensitively; fixes `0ms` latency display; removes unused components (`PreflightDialog`, `DiscoveryWidget`, `NetworkMapWidget`, `vault/index.ts`) and dead Rust helpers.
+- **Dependencies & tests**: updated vulnerable npm and Rust lockfile dependencies to pass `npm audit` and `cargo audit`, moved Rust test DBs to `std::env::temp_dir()`, and added backend and frontend regression tests.
+
 ## 2026-10-21: Consolidated dependency security updates
 
 - Consolidated Dependabot PRs #87–#95: paired Tauri npm/Rust updates, russh 0.64.1, frontend tooling and Rust dependency updates, plus SHA-pinned setup-node 7.1.0 and upload-artifact 7.0.2. Overlapping Vite and source-map-js updates share one lockfile.

@@ -22,6 +22,9 @@ ignore = [
     # tree (wry, tao, webkit2gtk, gtk, gio, muda, tauri) calls the affected iterator and
     # Quasar has no direct glib use (DEP-006). Goes away with Tauri's GTK4 migration.
     { id = "RUSTSEC-2024-0429", reason = "glib VariantStrIter: no users in the dependency tree (DEP-006)" },
+    # chrono marked unmaintained upstream; no security vulnerability, and migrating the
+    # codebase to `jiff` or `time` is tracked separately. Documented in SECURITY.md.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained (no vulnerability); migration to jiff/time tracked separately" },
 ]
 
 [licenses]
@@ -63,5 +66,3 @@ allow-wildcard-paths = true
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# Temporary, immutable updater security fix; Cargo.toml pins the reviewed revision.
-allow-git = ["https://github.com/tauri-apps/plugins-workspace"]

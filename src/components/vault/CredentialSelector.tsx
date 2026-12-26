@@ -4,16 +4,16 @@ import { invoke } from '@tauri-apps/api/core';
 import { Key, X, Search } from 'lucide-react';
 import { getErrorMessage, SSH_CREDENTIAL_TYPES } from '../../lib/utils';
 
-interface CredentialSummary {
+export interface CredentialSummary {
   id: string;
   name: string;
   username: string;
   credential_type: string;
-  host?: string;
-  port?: number;
+  host?: string | null;
+  port?: number | null;
 }
 
-interface Credential extends CredentialSummary {
+export interface Credential extends CredentialSummary {
   has_password: boolean;
   has_private_key: boolean;
   has_key_passphrase: boolean;
@@ -53,9 +53,10 @@ const CredentialSelector: React.FC<CredentialSelectorProps> = ({
       
       if (hostAddress) {
         const types = allowedTypes ?? SSH_CREDENTIAL_TYPES;
+        const normalizedHost = hostAddress.trim().toLowerCase();
         creds = creds.filter(c => 
           types.includes(c.credential_type) && 
-          (!c.host || c.host === hostAddress)
+          (!c.host?.trim() || c.host.trim().toLowerCase() === normalizedHost)
         );
       } else if (allowedTypes) {
         creds = creds.filter(c => allowedTypes.includes(c.credential_type));

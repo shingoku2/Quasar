@@ -327,6 +327,71 @@ mod tests {
         assert!(engine.persist_if_current(engine.generation(), || {}).await);
     }
 
+    #[test]
+    fn remove_and_readd_rule_clears_stale_cooldown_and_triggered_state() {
+        let engine = AlertEngine::new();
+        let rule = AlertRule {
+            id: "cpu-rule".to_string(),
+            metric: MetricType::CpuUsage,
+            operator: ComparisonOperator::GreaterThan,
+            threshold: 80.0,
+            severity: AlertSeverity::Warning,
+            enabled: true,
+            cooldown_seconds: 300,
+        };
+        engine.add_rule(rule.clone()).unwrap();
+
+        let high = SystemMetrics {
+            cpu_usage_percent: 95.0,
+            memory_used_mb: 0,
+            memory_total_mb: 0,
+            memory_usage_percent: 0.0,
+            disk_read_mb: 0.0,
+            disk_write_mb: 0.0,
+            network_rx_mb: 0.0,
+            network_tx_mb: 0.0,
+            timestamp: 1234567890,
+            uptime_seconds: 0,
+            load_average_1m: 0.0,
+            load_average_5m: 0.0,
+            load_average_15m: 0.0,
+            process_count: 0,
+            boot_time: 0,
+            cpu_count: 0,
+            cpu_per_core: vec![],
+            cpu_frequency_mhz: 0,
+            disk_total_gb: 0,
+            disk_used_gb: 0,
+            disk_free_gb: 0,
+            disk_usage_percent: 0.0,
+            network_packets_rx: 0,
+            network_packets_tx: 0,
+            network_errors_rx: 0,
+            network_errors_tx: 0,
+            top_cpu_processes: vec![],
+            top_memory_processes: vec![],
+            disks: vec![],
+        };
+        let (alerts, _) = engine.evaluate(&high);
+        assert_eq!(alerts.len(), 1);
+
+        // Removing and re-adding the same rule ID must clear prior cooldown/triggered state.
+        engine.remove_rule("cpu-rule").unwrap();
+        engine.add_rule(rule).unwrap();
+
+        // Evaluating a low metric must NOT emit a recovery for the removed rule's old state.
+        let mut low = high.clone();
+        low.cpu_usage_percent = 10.0;
+        let (low_alerts, low_recoveries) = engine.evaluate(&low);
+        assert!(low_alerts.is_empty());
+        assert!(low_recoveries.is_empty(), "stale triggered state must be cleared on remove");
+
+        // Evaluating a high metric must fire immediately (cooldown was cleared on remove).
+        let (alerts_after_readd, recoveries) = engine.evaluate(&high);
+        assert_eq!(alerts_after_readd.len(), 1, "cooldown must be cleared on remove/re-add");
+        assert!(recoveries.is_empty());
+    }
+
     /// PR #68 review: after a reload (an import), a rule id that was triggered in the old
     /// database must not produce a recovery for an alert the new database never had.
     #[test]

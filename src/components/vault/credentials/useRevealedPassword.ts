@@ -17,8 +17,11 @@ export function useRevealedPassword(credentialId: string) {
   const [isRevealing, setIsRevealing] = useState(false);
   const [copied, setCopied] = useState(false);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const generationRef = useRef(0);
 
   const hide = useCallback(() => {
+    generationRef.current += 1;
     if (hideTimer.current !== null) clearTimeout(hideTimer.current);
     hideTimer.current = null;
     setPassword(null);
@@ -31,8 +34,14 @@ export function useRevealedPassword(credentialId: string) {
   }, [isVaultLocked, hide]);
 
   // The on-screen copy goes with the dialog; the clipboard wipe still runs on schedule.
-  useEffect(() => () => {
-    if (hideTimer.current !== null) clearTimeout(hideTimer.current);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      generationRef.current += 1;
+      if (hideTimer.current !== null) clearTimeout(hideTimer.current);
+      hideTimer.current = null;
+    };
   }, []);
 
   const toggle = async () => {
@@ -40,15 +49,17 @@ export function useRevealedPassword(credentialId: string) {
       hide();
       return;
     }
+    const gen = ++generationRef.current;
     setIsRevealing(true);
     try {
       const pwd = await invoke<string>('reveal_credential_password', { credentialId });
+      if (!mountedRef.current || generationRef.current !== gen) return;
       setPassword(pwd);
       hideTimer.current = setTimeout(hide, REVEAL_TIMEOUT_MS);
     } catch (err) {
       console.error('Failed to reveal password', err);
     } finally {
-      setIsRevealing(false);
+      if (mountedRef.current) setIsRevealing(false);
     }
   };
 

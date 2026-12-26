@@ -184,4 +184,30 @@ describe('DataSettings', () => {
 
     expect(await screen.findByText('permission denied')).toBeInTheDocument();
   });
+
+  it('shows an error if the export file picker fails', async () => {
+    mockInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'pick_save_location') throw new Error('dialog unavailable');
+      return appInfo(512);
+    });
+    render(<DataSettings />);
+    await screen.findByText('/data/quasar.db');
+
+    fireEvent.click(screen.getByRole('button', { name: /Export Database Backup/ }));
+
+    expect(await screen.findByText('dialog unavailable')).toBeInTheDocument();
+  });
+
+  it('shows an error if the import file picker fails', async () => {
+    mockInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'pick_local_file') throw new Error('picker failed');
+      return appInfo(512);
+    });
+    render(<DataSettings />);
+    await screen.findByText('/data/quasar.db');
+
+    fireEvent.click(screen.getByRole('button', { name: /Import Database Backup/ }));
+
+    expect(await screen.findByText('picker failed')).toBeInTheDocument();
+  });
 });

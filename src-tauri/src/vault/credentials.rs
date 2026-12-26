@@ -88,21 +88,6 @@ impl From<Credential> for CredentialFrontendView {
     }
 }
 
-impl From<Credential> for CredentialSummary {
-    fn from(cred: Credential) -> Self {
-        Self {
-            id: cred.id,
-            name: cred.name,
-            username: cred.username,
-            credential_type: cred.credential_type,
-            host: cred.host,
-            port: cred.port,
-            created_at: cred.created_at,
-            updated_at: cred.updated_at,
-            last_used_at: cred.last_used_at,
-        }
-    }
-}
 
 /// A credential with a stored `host` may only be used against that host (case-insensitive,
 /// surrounding whitespace ignored). One without a host is unrestricted. Before this, any
@@ -242,8 +227,6 @@ impl CredentialManager {
         private_key: Option<String>,
         key_passphrase: Option<String>,
     ) -> Result<String, String> {
-        let conn = db::open_connection(&self.db_path)?;
-
         let id = Uuid::new_v4().to_string();
         let now = chrono::Utc::now().timestamp();
 
@@ -254,7 +237,12 @@ impl CredentialManager {
         let (encrypted_key, key_nonce, key_tag) = encrypt_optional(private_key.as_deref(), master_key)?;
         let (encrypted_kp, kp_nonce, kp_tag) = encrypt_optional(key_passphrase.as_deref(), master_key)?;
 
-        conn.execute(
+        let mut conn = db::open_connection(&self.db_path)?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("Failed to begin transaction: {}", e))?;
+
+        tx.execute(
             "INSERT INTO credentials (id, name, username, encrypted_password, nonce, tag, credential_type, host, port, metadata, created_at, updated_at,
              key_path, encrypted_private_key, private_key_nonce, private_key_tag, encrypted_key_passphrase, key_passphrase_nonce, key_passphrase_tag)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
@@ -266,7 +254,7 @@ impl CredentialManager {
                 nonce.to_vec(),
                 tag.to_vec(),
                 credential_type,
-                host,
+                host.as_deref().map(str::trim).filter(|h| !h.is_empty()),
                 port,
                 metadata,
                 now,
@@ -281,9 +269,9 @@ impl CredentialManager {
             ],
         ).map_err(|e| format!("Failed to insert credential: {}", e))?;
 
-        // Log audit event
+        // Log audit event within the same transaction
         Self::log_audit_event(
-            &conn,
+            &tx,
             "credential_create",
             Some(&id),
             Some("credential"),
@@ -291,6 +279,9 @@ impl CredentialManager {
             "success",
             None,
         )?;
+
+        tx.commit()
+            .map_err(|e| format!("Failed to commit credential insert: {}", e))?;
 
         Ok(id)
     }
@@ -327,19 +318,20 @@ impl CredentialManager {
                 let password =
                     decrypt_optional_blob(master_key, encrypted_password, nonce_vec, tag_vec)?.unwrap_or_default();
 
-                // Optional SSH key fields (columns 13..20; may be NULL if migration 008 not run or password-only cred)
-                let key_path: Option<String> = row.get(13).ok().flatten();
+                // Optional SSH key fields (columns 13..20): propagate column type errors rather
+                // than treating corrupted values as absent (invariant 7).
+                let key_path: Option<String> = row.get(13)?;
                 let private_key = decrypt_optional_blob(
                     master_key,
-                    row.get(14).ok().flatten(),
-                    row.get(15).ok().flatten(),
-                    row.get(16).ok().flatten(),
+                    row.get(14)?,
+                    row.get(15)?,
+                    row.get(16)?,
                 )?;
                 let key_passphrase = decrypt_optional_blob(
                     master_key,
-                    row.get(17).ok().flatten(),
-                    row.get(18).ok().flatten(),
-                    row.get(19).ok().flatten(),
+                    row.get(17)?,
+                    row.get(18)?,
+                    row.get(19)?,
                 )?;
 
                 Ok(Credential {
@@ -469,13 +461,14 @@ impl CredentialManager {
         }
 
         if let Some(h) = host {
+            let trimmed = h.trim();
             tx.execute(
                 "UPDATE credentials SET host = ?1, updated_at = ?2 WHERE id = ?3",
                 rusqlite::params![
-                    if h.is_empty() {
-                        None::<String>
+                    if trimmed.is_empty() {
+                        None::<&str>
                     } else {
-                        Some(h)
+                        Some(trimmed)
                     },
                     now,
                     credential_id
@@ -595,14 +588,22 @@ impl CredentialManager {
     }
 
     pub fn delete_credential(&self, credential_id: &str) -> Result<(), String> {
-        let conn = db::open_connection(&self.db_path)?;
+        let mut conn = db::open_connection(&self.db_path)?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("Failed to begin transaction: {}", e))?;
 
-        conn.execute("DELETE FROM credentials WHERE id = ?1", [credential_id])
+        let affected = tx
+            .execute("DELETE FROM credentials WHERE id = ?1", [credential_id])
             .map_err(|e| format!("Failed to delete credential: {}", e))?;
 
-        // Log audit event
+        if affected == 0 {
+            return Err("Credential not found".to_string());
+        }
+
+        // Log audit event within the same transaction
         Self::log_audit_event(
-            &conn,
+            &tx,
             "credential_delete",
             Some(credential_id),
             Some("credential"),
@@ -610,6 +611,9 @@ impl CredentialManager {
             "success",
             None,
         )?;
+
+        tx.commit()
+            .map_err(|e| format!("Failed to commit credential delete: {}", e))?;
 
         Ok(())
     }
@@ -747,7 +751,10 @@ mod tests {
             .unwrap()
             .as_nanos();
         let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let db_path = format!("test_credentials_{}_{}.db", timestamp, seq);
+        let db_path = std::env::temp_dir()
+            .join(format!("test_credentials_{}_{}.db", timestamp, seq))
+            .to_string_lossy()
+            .into_owned();
 
         // The real schema, from the migrations. A hand-written copy drifted once (it kept the
         // pre-009 NOT NULL password columns, so no test could store a key-only credential).
@@ -1134,6 +1141,91 @@ mod tests {
             "Malformed auth tag must return an error instead of panicking"
         );
 
+        cleanup_test_db(&db_path);
+    }
+
+    #[test]
+    fn test_wrong_column_type_in_private_key_is_an_error_not_absent() {
+        let (db_path, master_key) = setup_test_db();
+        let manager = CredentialManager::new(db_path.clone());
+        let id = manager
+            .add_credential(
+                &master_key,
+                "Key Cred".to_string(),
+                "user".to_string(),
+                String::new(),
+                "ssh".to_string(),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        // Corrupt encrypted_private_key with TEXT instead of BLOB.
+        let conn = db::open_connection(&db_path).unwrap();
+        conn.execute(
+            "UPDATE credentials SET encrypted_private_key = 'not-a-blob' WHERE id = ?1",
+            [&id],
+        )
+        .unwrap();
+        drop(conn);
+
+        assert!(
+            manager.get_credential(&master_key, &id).is_err(),
+            "Corrupted TEXT value in BLOB key column must error, not silently become None"
+        );
+        cleanup_test_db(&db_path);
+    }
+
+    #[test]
+    fn test_update_credential_whitespace_host_clears_binding() {
+        let (db_path, master_key) = setup_test_db();
+        let manager = CredentialManager::new(db_path.clone());
+        let id = manager
+            .add_credential(
+                &master_key,
+                "Bound Cred".to_string(),
+                "user".to_string(),
+                String::new(),
+                "ssh".to_string(),
+                Some("10.0.0.1".to_string()),
+                Some(22),
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+
+        manager
+            .update_credential(
+                &master_key,
+                &id,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some("   ".to_string()),
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+
+        let cred = manager.get_credential(&master_key, &id).unwrap();
+        assert_eq!(cred.host, None, "Whitespace-only host update must store NULL");
+        cleanup_test_db(&db_path);
+    }
+
+    #[test]
+    fn test_delete_nonexistent_credential_returns_error() {
+        let (db_path, _master_key) = setup_test_db();
+        let manager = CredentialManager::new(db_path.clone());
+        assert!(manager.delete_credential("does-not-exist").is_err());
         cleanup_test_db(&db_path);
     }
 }
