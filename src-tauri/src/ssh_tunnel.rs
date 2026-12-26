@@ -225,13 +225,12 @@ pub async fn start_tunnel(
         return Err(format!("Invalid SSH host: {}", ssh_host));
     }
 
-    let config = Arc::new(russh::client::Config {
-        window_size: 4 * 1024 * 1024,
-        maximum_packet_size: 32 * 1024,
-        keepalive_interval: Some(KEEPALIVE_INTERVAL),
-        keepalive_max: KEEPALIVE_MAX,
-        ..Default::default()
-    });
+    let mut config = russh::client::Config::default();
+    config.window_size = 4 * 1024 * 1024;
+    config.maximum_packet_size = 32 * 1024;
+    config.keepalive_interval = Some(KEEPALIVE_INTERVAL);
+    config.keepalive_max = KEEPALIVE_MAX;
+    let config = Arc::new(config);
 
     let client = Client {
         app_handle: app_handle.clone(),

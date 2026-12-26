@@ -2,6 +2,10 @@
 
 Notable changes, newest first. The detailed record for September 2026 is `AUDIT.md` (findings, fix order, commits) and the git history. The long-form notes from before that are in git history under `AGENTS.md` (up to commit `c36207d`).
 
+## 2026-12-26: russh 0.67
+
+- Updated russh to 0.67.1. SSH and SFTP keep the existing channel and keepalive settings when constructing the new russh configuration types.
+
 ## 2026-12-25: Audit PR follow-up
 
 - SSH tab cancellation now covers attempts waiting for vault credentials. SFTP downloads preserve the permissions of an existing destination and abort if those permissions cannot be applied.

@@ -118,16 +118,15 @@ impl Killer {
 }
 
 pub async fn spawn_killable(policy: Policy) -> (u16, Arc<Mutex<Vec<String>>>, Killer) {
-    let config = Arc::new(russh::server::Config {
-        auth_rejection_time: Duration::from_millis(0),
-        auth_rejection_time_initial: Some(Duration::from_millis(0)),
-        keys: vec![russh::keys::PrivateKey::random(
-            &mut rand::rng(),
-            russh::keys::Algorithm::Ed25519,
-        )
-        .unwrap()],
-        ..Default::default()
-    });
+    let mut config = russh::server::Config::default();
+    config.auth_rejection_time = Duration::ZERO;
+    config.auth_rejection_time_initial = Some(Duration::ZERO);
+    config.keys = vec![russh::keys::PrivateKey::random(
+        &mut rand::rng(),
+        russh::keys::Algorithm::Ed25519,
+    )
+    .unwrap()];
+    let config = Arc::new(config);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let attempts = Arc::new(Mutex::new(Vec::new()));
