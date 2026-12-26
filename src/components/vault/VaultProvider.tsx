@@ -98,16 +98,22 @@ export const VaultProvider: React.FC<VaultProviderProps> = ({ children }) => {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     let unlisten: (() => void) | undefined;
 
     const setupListener = async () => {
       try {
         const { listen } = await import('@tauri-apps/api/event');
-        if (typeof listen !== 'function') return;
-        unlisten = await listen('vault-auto-locked', () => {
+        if (cancelled || typeof listen !== 'function') return;
+        const fn = await listen('vault-auto-locked', () => {
           setIsVaultLocked(true);
           setShowUnlockDialog(true);
         });
+        if (cancelled) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
       } catch {
         // Not in Tauri or event API unavailable (e.g. plain browser); ignore
       }
@@ -116,6 +122,7 @@ export const VaultProvider: React.FC<VaultProviderProps> = ({ children }) => {
     setupListener();
 
     return () => {
+      cancelled = true;
       if (unlisten) {
         unlisten();
       }

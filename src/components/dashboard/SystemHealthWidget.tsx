@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Server, AlertTriangle, Cpu, HardDrive, Shield } from 'lucide-react';
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { useSystemMetrics } from '../../hooks/useSystemMetrics';
-import { useVisiblePolling } from '../../hooks/useViewVisibility';
+import { useOnViewShown, useVisiblePolling } from '../../hooks/useViewVisibility';
 import { cn } from '../../lib/utils';
 
 interface Alert {
@@ -49,6 +49,7 @@ const SystemHealthWidget: React.FC<SystemHealthWidgetProps> = ({ variant = 'metr
   const [vaultTimeout, setVaultTimeout] = useState<number | null>(null);
 
   useEffect(() => {
+    if (variant !== 'summary') return;
 
     const unlistenAlerts = listen<BackendAlert[]>('alerts-triggered', (event) => {
       const newAlerts: Alert[] = event.payload.map(a => ({
@@ -89,14 +90,24 @@ const SystemHealthWidget: React.FC<SystemHealthWidgetProps> = ({ variant = 'metr
   };
   useVisiblePolling(fetchHostsHealth, 30000);
 
-  // Fetch vault settings for auto-lock timeout (only for summary variant)
-  useEffect(() => {
-    if (variant === 'summary') {
-      invoke<VaultSettings>('get_vault_settings')
-        .then(settings => setVaultTimeout(settings.auto_lock_timeout_minutes))
-        .catch(() => setVaultTimeout(null));
-    }
+  // Fetch vault settings for auto-lock timeout (only for summary variant), refreshing when shown.
+  const vaultReqIdRef = useRef(0);
+  const loadVaultTimeout = useCallback(() => {
+    if (variant !== 'summary') return;
+    const reqId = ++vaultReqIdRef.current;
+    invoke<VaultSettings>('get_vault_settings')
+      .then(settings => {
+        if (vaultReqIdRef.current === reqId) {
+          setVaultTimeout(settings.auto_lock_timeout_minutes);
+        }
+      })
+      .catch(() => {
+        if (vaultReqIdRef.current === reqId) {
+          setVaultTimeout(null);
+        }
+      });
   }, [variant]);
+  useOnViewShown(loadVaultTimeout);
 
   const activeAlertCount = alerts.filter(a => !a.acknowledged).length;
 
